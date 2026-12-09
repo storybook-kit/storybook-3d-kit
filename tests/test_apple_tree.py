@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from storybook3d.sets import apple_tree
+from storybook3d.sets import apple_tree, flora
 
 PERIOD = 2 * np.pi * 132.0                                   # a trunk of radius 120 (Trunk.Rref is 1.1 times it)
 S, T = np.meshgrid(np.arange(0.0, 60.0, 0.5), np.arange(0.0, 120.0, 0.5), indexing="ij")
@@ -54,6 +54,20 @@ class BarkRelief(unittest.TestCase):
         b = apple_tree.bark_relief(S, T, PERIOD, 7, 2.0 / apple_tree.LIMB_DETAIL, 2.0 / apple_tree.LIMB_DETAIL)
         for x, y in zip(a, b):
             np.testing.assert_array_equal(x, y)
+
+
+class PetalMarker(unittest.TestCase):
+    """apple_tree.mat_foliage shades a petal's back apart where 'col' has alpha flora.PETAL_ALPHA."""
+
+    def test_petals_carry_the_marker_and_nothing_else_does(self):
+        for light in (False, True):
+            with self.subTest(light=light):
+                g = flora.apple_blossom(np.random.default_rng(3), light=light)
+                alpha = g.attrs["col"][:, 3]
+                petals = alpha == flora.PETAL_ALPHA
+                self.assertTrue(set(np.unique(alpha)) <= {flora.PETAL_ALPHA, 1.0})
+                self.assertGreater(petals.sum(), 0)
+                self.assertGreater((~petals).sum(), 0)                  # the stamens and the centre
 
 
 if __name__ == "__main__":
