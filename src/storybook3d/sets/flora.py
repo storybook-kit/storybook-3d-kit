@@ -774,13 +774,13 @@ def spanish_lavender(rng, lod=0, radius=105.0, height=(135.0, 190.0), bloom=0.85
     mound = bush(rng, 1.0, lumps=18, tone=("#5a7350", "#8fa583"))
     mound = Geo(mound.verts * [radius * 0.86, radius * 0.86, mh * 0.62] + [0, 0, mh * 0.3], mound.quads, mound.tris, mound.attrs)
     geos.append(mound)
-    n = (900, 620, 0)[lod]
+    n = (900, 620, 280)[lod]
     if n:
         pts, nrm, _ = kit.sample_surface(mound, n, rng)
-        big = sheet(22.0, 3.2, leaf_shape, *((5, 3), (3, 2))[lod], fold=0.3, arch=-0.2)
+        big = sheet(22.0, 3.2, leaf_shape, *((5, 3), (3, 2), (3, 2))[lod], fold=0.3, arch=-0.2)
         for p_, n_ in zip(pts, nrm):
             d = unit(n_ + np.array([0, 0, 0.8]) + rng.normal(size=3) * 0.45)
-            g = oriented(big, p_ - n_ * 2.0, d, n_, scale=rng.uniform(0.8, 1.3) * (1.0, 1.8)[lod])
+            g = oriented(big, p_ - n_ * 2.0, d, n_, scale=rng.uniform(0.8, 1.3) * (1.0, 1.8, 3.0)[lod])
             geos.append(paint(g, blend("#6f8f66", "#a9c09a", rng.random())))
     return Geo.merge(geos)
 
