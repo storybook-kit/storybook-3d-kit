@@ -70,7 +70,8 @@ python3.13 -m venv .venv
 `storybook3d verify` exits 0 when the image is byte-identical, 1 when it differs and 2 when it cannot run (for
 example when the source files no longer match the record). `storybook3d repeat` (`--runs 5 --scale 0.25 --samples 8`,
 `--threads 8 --seed 0` as for render, `--set` and `--out-dir`, no denoiser) exits 0 when every run gave the same image
-and build, 1 when they differ and 2 when a run fails or fewer than 2 runs are asked for. It says where the runs are.
+and build, 1 when they differ and 2 when a run fails or fewer than 2 runs are asked for. It says where the runs are,
+and replaces any `run<N>.png` and `run<N>.json` already in a reused `--out-dir`.
 
 ## Shots
 

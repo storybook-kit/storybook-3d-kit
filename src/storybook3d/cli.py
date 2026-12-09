@@ -20,7 +20,7 @@ repeat renders a shot several times, each in a new process, small, fast and with
 images. A scene can render two different pictures from one build in different processes while every render inside
 one process agrees (light linking did this on one page), and a single verify can pass by luck. It prints how many
 runs gave each result (image and build) and where the runs are kept, and exits 0 when all agree, 1 when they differ,
-2 when a run fails or fewer than 2 runs are asked for.
+2 when a run fails or fewer than 2 runs are asked for. In a reused --out-dir it replaces run<N>.png and run<N>.json.
 
 A shot module defines build(params) and may define:
   SIZE = (3200, 1600)        canvas size in pixels (--width/--height override)
@@ -333,7 +333,8 @@ def main(argv=None):
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
-    p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder)")
+    p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder); run<N>.png and "
+                   "run<N>.json already in it are replaced")
     a = ap.parse_args(argv)
     if a.cmd == "repeat" and a.runs < 2:
         ap.error("repeat needs --runs of at least 2")
