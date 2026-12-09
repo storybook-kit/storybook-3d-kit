@@ -125,7 +125,8 @@ DEFAULT_POSE = dict(
     wax=0.0,           # 0 .. 1 pale wax flakes under the abdomen
 )
 DEFAULT_EXPRESSION = dict(
-    eye_open=0.92,     # upper lid: 0 closed .. 1 wide
+    eye_open=0.92,     # upper lid: the share of the eye's height that shows to someone looking at the face,
+                       # 0 closed .. 1 wide (no lid from 0.97)
     eye_size=1.0,      # scales both eyes
     smile=0.6,         # -1 a worried arc .. 0 flat .. 1 big curve
     smirk=0.0,         # -1 .. 1 lifts her left mouth corner and lowers the right
@@ -169,19 +170,21 @@ EXPRESSIONS = {
     "neutral": {},
     "wonder": dict(eye_open=1.0, eye_size=1.06, smile=0.55, mouth_open=0.6, mouth_width=0.8, brow_tilt=6.0,
                    _pose=dict(antenna_perk=9.0, head_tilt=4.0)),
-    "concentration": dict(eye_open=0.84, smile=0.2, mouth_open=0.0, mouth_width=0.7, brow_tilt=-6.5, lower_lid=0.4,
+    "concentration": dict(eye_open=0.74, smile=0.2, mouth_open=0.0, mouth_width=0.7, brow_tilt=-6.5, lower_lid=0.4,
                           _pose=dict(antenna_fwd=10.0)),
-    "pride": dict(eye_open=0.60, smile=1.0, mouth_open=0.12, lower_lid=0.42, brow_tilt=2.0, blush=1.5,
+    # Warm faces lift the lower lid (a smile in the cheeks) and keep the upper lid high: a low upper lid reads
+    # drowsy or smug on these big eyes, not warm.
+    "pride": dict(eye_open=0.9, smile=1.0, mouth_open=0.12, lower_lid=0.44, brow_tilt=4.0, blush=1.5,
                   _pose=dict(head_nod=-7.0, antenna_perk=6.0)),
     "joy": dict(eye_open=0.86, smile=1.0, mouth_open=0.95, mouth_width=1.12, lower_lid=0.62, brow_tilt=4.0,
                 blush=1.4, _pose=dict(antenna_perk=12.0, head_tilt=-5.0)),
-    "nervous": dict(eye_open=0.9, eye_size=1.03, smile=-0.4, mouth_open=0.1, mouth_width=0.72, brow_tilt=12.0,
+    "nervous": dict(eye_open=0.84, eye_size=1.03, smile=-0.4, mouth_open=0.1, mouth_width=0.72, brow_tilt=12.0,
                     blush=0.6, _pose=dict(antenna_perk=-20.0, head_nod=4.0)),
     "startled": dict(eye_open=1.0, eye_size=1.13, smile=-0.05, mouth_open=0.85, mouth_width=0.5, brow_tilt=5.0,
                      blush=0.5, _pose=dict(antenna_perk=22.0, head_nod=-4.0)),
-    "warm_smile": dict(eye_open=0.66, smile=0.9, smirk=0.45, mouth_open=0.1, lower_lid=0.32, brow_tilt=2.0,
+    "warm_smile": dict(eye_open=0.86, smile=0.9, smirk=0.45, mouth_open=0.1, lower_lid=0.46, brow_tilt=6.0,
                        _pose=dict(head_tilt=6.0)),
-    "approving": dict(eye_open=0.6, smile=0.75, mouth_open=0.0, lower_lid=0.48, brow_tilt=1.0, blush=1.2,
+    "approving": dict(eye_open=0.84, smile=0.75, mouth_open=0.0, lower_lid=0.5, brow_tilt=5.0, blush=1.2,
                       _pose=dict(head_nod=5.0)),
 }
 
@@ -459,6 +462,10 @@ def mat_skin(name="bee.skin", sss=0.8, instanced=False):
     col = N.mix(bald, col, lin(BALD))
     if instanced:
         col = _instancer_tint(N, col)
+    if sss <= 0.0:                                                                  # without subsurface the amber turns pale:
+        warm = N.new("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY",      # deepen it to match the heroes
+                     inputs={"Factor_Float": 1.0, "A_Color": col, "B_Color": (0.94, 0.80, 0.62, 1.0)})
+        col = N.out(warm, "Result_Color")
     shiny = N.math("MAXIMUM", bald, N.attr("gloss"))
     p = N.principled(**{"Base Color": col, "Roughness": N.math("MULTIPLY_ADD", shiny, -0.30, 0.42),
                         "Specular IOR Level": N.math("MULTIPLY_ADD", shiny, 0.4, 0.35), "Sheen Weight": 0.25,
@@ -503,7 +510,7 @@ def mat_wing_ghost(name, alpha=0.2):
     return m
 
 
-def mat_wing_far(name, alpha=0.34):
+def mat_wing_far(name, alpha=0.2):
     """A crowd bee's wing: a clear sheet would vanish at a few dozen pixels, so this one is a pale, slightly milky
     film that still lets the stripes under it show."""
     m, N = kit.material(name)
@@ -512,7 +519,7 @@ def mat_wing_far(name, alpha=0.34):
     tr = N.new("ShaderNodeBsdfTranslucent", inputs={"Color": (0.95, 0.95, 0.92, 1.0)})
     body = N.new("ShaderNodeMixShader", inputs={0: 0.35, 1: milk.outputs[0], 2: tr.outputs[0]})
     clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (0.95, 0.96, 0.97, 1.0)})
-    a = N.math("ADD", alpha, N.math("MULTIPLY", lw.outputs["Fresnel"], 0.3))
+    a = N.math("ADD", alpha, N.math("MULTIPLY", lw.outputs["Fresnel"], 0.25))
     N.output(N.new("ShaderNodeMixShader", inputs={0: a, 1: clear.outputs[0], 2: body.outputs[0]}).outputs[0])
     return m
 
@@ -549,6 +556,31 @@ def cap(pole, h, radii, rings=14, segments=40):
     return Geo(verts, quads, tris), edge
 
 
+def _lid_threshold(eye_open, r, up, look_from_above=10.0):
+    """The upper lid's cap threshold for an eye whose height shows `eye_open` of itself to someone looking at the
+    face. The eye bulges and faces a little downward and the lid rides on the bulge, so a level look at the face
+    meets the eye's own axis from about ten degrees above, and a lid cut at a plain fraction of the eye's height
+    looks about a third lower than its number: this solves for the edge that looks right. The lid is a shell at 1.05
+    times the eye's radii, so its edge is searched on that shell while the lower rim is the eye's own: at 0 the lid's
+    edge lands on the picture where the lower rim is. eye_open is clamped to 0..1."""
+    eye_open = min(1.0, max(0.0, float(eye_open)))
+    th = math.radians(look_from_above)
+    ry, rz = float(r[1]), float(r[2])
+
+    def seen(y, k=1.0):                                                             # height on the picture of a front point
+        return k * (ry * y * math.cos(th) - rz * math.sqrt(max(0.0, 1.0 - y * y)) * math.sin(th))
+
+    top, bottom = seen(0.9, 1.05), seen(-0.866)                                     # where the lid leaves the head; the lower rim
+    target = top - (1.0 - eye_open) * (top - bottom)
+    lo, hi = -0.95, 0.95
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if seen(mid, 1.05) < target else (lo, mid)
+    y = 0.5 * (lo + hi)
+    u = unit(up)
+    return y * u[1] + math.sqrt(1.0 - y * y) * u[2]
+
+
 def eye_geos(body, side, detail=(48, 24)):
     """Head-space pieces of one eye: the frame, the cornea, the dark eye under it, the lids and the lash line (the
     last two may be None). All in the eye's own frame."""
@@ -561,7 +593,7 @@ def eye_geos(body, side, detail=(48, 24)):
     lids, lash = [], None
     tilt = math.radians(expr["brow_tilt"]) * sx
     up = np.array([math.sin(tilt), math.cos(tilt), 0.12])
-    h = -0.95 + 1.9 * expr["eye_open"]
+    h = _lid_threshold(expr["eye_open"], r, up)
     capseg = max(16, seg * 5 // 6)
     if expr["eye_open"] < 0.97:
         g, edge = cap(up, h, r * 1.05, max(6, rings // 2 + 2), capseg)
@@ -574,14 +606,15 @@ def eye_geos(body, side, detail=(48, 24)):
 
 
 def antenna_path(body, side, pose, curl, target=None):
-    """Head-local polyline: a straight base up and forward, an elbow, a longer segment forward and out; with curl
-    the LEFT one ends in a little loop. target (head-local) makes the tip reach for a point."""
+    """Head-local polyline: the scape, a straight first segment rising from the face; one clear elbow (about 110
+    degrees at rest); the flagellum, a longer segment angling forward and out. With curl the LEFT one ends in a
+    little loop beyond that. target (head-local) makes the tip reach for a point."""
     sx = 1.0 if side == "L" else -1.0
     base = body.antenna_base[side] * 0.96
     perk, fwd = pose["antenna_perk"], pose["antenna_fwd"]
-    d1 = unit(rot("x", -perk + 0.35 * fwd) @ np.array([0.10 * sx, -0.42, 0.90]))
-    d2 = unit(rot("x", -perk + fwd) @ np.array([0.52 * sx * (1 - 0.006 * fwd), -0.62, 0.42]))
-    l1, l2 = 0.7, 0.9
+    d1 = unit(rot("x", -perk + 0.35 * fwd) @ np.array([0.17 * sx, -0.10, 1.0]))
+    d2 = unit(rot("x", -perk + fwd) @ np.array([0.62 * sx * (1 - 0.006 * fwd), -0.70, 0.16]))
+    l1, l2 = 0.72, 0.9
     if target is not None:
         t = np.asarray(target, np.float64)
         reach = np.linalg.norm(t - base)
@@ -590,10 +623,10 @@ def antenna_path(body, side, pose, curl, target=None):
         elbow = _ik2(base, t, l1, l2, np.array([0.25 * sx, 0.0, 1.0]))
         d1, d2 = unit(elbow - base), unit(t - elbow)
     elbow = base + l1 * d1
-    f = 0.13
-    pts = [base, base + 0.5 * l1 * d1, elbow - f * d1, elbow + f * 0.4 * (d2 - d1), elbow + f * d2]
-    pts += [elbow + l2 * ti * d2 + np.array([0, 0, 0.06]) * ti ** 2 for ti in np.linspace(0.25, 1.0, 5)]   # a slight lift
-    path = kit.polyline(np.array(pts), 40)
+    f = 0.05                                                                        # a tight corner: an elbow, not a curve
+    pts = [base, base + 0.5 * l1 * d1, elbow - 2.5 * f * d1, elbow - f * d1, elbow + f * d2, elbow + 2.5 * f * d2]
+    pts += [elbow + l2 * ti * d2 + np.array([0, 0, 0.04]) * ti ** 2 for ti in np.linspace(0.3, 1.0, 5)]    # a slight lift
+    path = kit.polyline(np.array(pts), 56)
     if side == "L" and curl:
         # the curl: a loop of radius 0.14 in the vertical plane of the last segment, rolling up and back
         end, tan = path[-1], unit(path[-1] - path[-2])
@@ -617,7 +650,9 @@ def antennae_geo(body, pose, curl, targets, sides=10):
         u = np.linspace(0, 1, len(path))
         g = kit.tube(path, 0.056 - 0.026 * u ** 0.8, sides)
         tip = kit.uv_sphere(0.046, max(6, sides), max(4, sides * 2 // 3)).transformed(frame(path[-1]))
-        geos += [g, tip.with_attr("along", 1.0)]
+        bend = np.linalg.norm(np.diff(path[:44], n=2, axis=0), axis=1)              # the elbow: a small bead on the joint
+        joint = kit.uv_sphere(0.058, max(6, sides), max(4, sides * 2 // 3)).transformed(frame(path[1 + int(np.argmax(bend))]))
+        geos += [g, tip.with_attr("along", 1.0), joint.with_attr("along", 0.4)]
     return _merge(geos)
 
 
@@ -1169,6 +1204,7 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
     if lod >= 2:
         info["objects"] = _crowd_objects(name, collection, root, mats, body, geo, legs, pel, pose, design, targets,
                                          fuzz, rng, pollen_color, L, M if _bake else None)
+        _rigid(info["objects"])
         return root
 
     # No Subdivision Surface modifier here: on this 125 k-vertex skin it cost 2.4 to 5 GB of peak memory at render
@@ -1228,9 +1264,17 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
         dust.to_object(f"{name}.pollen", collection, root, mats["dust"])
     if pose["wax"] > 0:
         wax_geo(body, pose["wax"], rng).to_object(f"{name}.wax", collection, root, mats["wax"])
+    _rigid(root.children_recursive)
     if pose["waggle"]:
         _key_waggle(root, M, body, pose["waggle"])
     return root
+
+
+def _rigid(objects):
+    """Tell Cycles these objects never change shape: under motion blur (a waggle) a bee only moves as a whole, so
+    there is nothing to sample inside her meshes and fuzz."""
+    for ob in objects:
+        ob.cycles.use_deform_motion = False                                         # every object type carries it
 
 
 def _key_waggle(root, M, body, degrees):

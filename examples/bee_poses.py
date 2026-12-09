@@ -96,7 +96,7 @@ def build(params):
             kind = "clover" if name in ("comb", "waggle", "build_wax", "walk") else "worker"
             pollen = 0.8 if name in ("comb", "waggle") else 0.0
             make(name, kind, bee.pose(name, **turn), expr, p, pollen=pollen, seed=9)
-    if only in (None, "waggle"):
+    if only in (None, "waggle") and g("blur", 1):                                   # --set blur=0: the waggle stays sharp
         bee.enable_motion_blur()
     span = g("span", 15.0 if only else 50.0)
     aim = (g("aim_x", 1.6 if only is None else 0.5), 0.0, g("aim_z", -0.2 if only is None else 0.3))
