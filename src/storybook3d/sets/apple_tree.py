@@ -33,6 +33,7 @@ the entrance and `b` units above it, for standing a bee on the trunk.
 """
 import math
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import bpy
 import numpy as np
@@ -52,20 +53,35 @@ SEASONS = {
 DETAIL = {"far": (None, 0.0, 5.0), "near": (0.7, 70.0, 5.0), "bee": (0.2, 40.0, 5.0)}
 # bark plates: (width round the trunk, height along it, depth of the fissures between them), coarse to fine
 BARK = ((30.0, 100.0, 6.0), (11.0, 36.0, 2.3), (4.0, 12.0, 0.85), (1.45, 4.4, 0.3), (0.5, 1.3, 0.1))
+FISSURES = 11                 # long deep fissures round the trunk
+LIP = (1.45, 1.6)             # the rolled lip round the entrance reaches this far: entrance radii sideways, up and down
+# a limb's two plate sizes span only two or three of its mesh steps, under the four the trunk's bark needs; a limb is
+# seen from afar, where those coarser edges do not show, so its bark is cut as if its mesh were twice as fine
+LIMB_DETAIL = 2.0
 
 
 # ------------------------------------------------------------------------------------------------- bark
 
 
-def bark_relief(s, t, period, seed, ds, dt, octaves=BARK, fissures=0):
+class Relief(NamedTuple):
+    height: np.ndarray        # 0 on the plates, negative in the cracks
+    crack: np.ndarray         # 0..1, 1 deep in a crack
+    plate: np.ndarray         # 0..1, one value per plate
+    flake: np.ndarray         # 0..1, one value per flake on the plates
+
+
+def bark_relief(s, t, period, seed, ds, dt, octaves=BARK, fissures=0, detail=1.0):
     """Old bark as a height: plates and, on them, smaller and smaller flakes, each a flat scale at its own level that
     lifts a little at its lower edge, with narrow steep cracks between (deep ones between the plates). A slow warp
     along the trunk makes the sizes uneven: long vertical strips in one place, small broken scales in another. The
     two smallest sizes are soft creases, not steps. fissures: how many long deep vertical fissures cut through the
     plates round the whole trunk, each wandering and running for a stretch before it closes. s runs round the trunk
     (period `period`), t along it; ds, dt are the mesh steps there, and each size is left out where the mesh cannot
-    carry it. Returns (height, crack 0..1, plate id 0..1, flake id 0..1)."""
+    carry it (about four steps across). detail > 1 cuts the bark as if the mesh were that many times finer (see
+    LIMB_DETAIL). Returns a Relief (height, crack, plate, flake)."""
     s, t = np.asarray(s, np.float64), np.asarray(t, np.float64)
+    if detail != 1.0:
+        ds, dt = np.asarray(ds, np.float64) / detail, np.asarray(dt, np.float64) / detail
     ds, dt = np.broadcast_to(ds, s.shape), np.broadcast_to(dt, s.shape)
     h, crack, plate, flake = np.zeros(s.shape), np.zeros(s.shape), np.full(s.shape, 0.5), np.full(s.shape, 0.5)
     # some stretches of bark are broken into small scales, others stay long smooth strips
@@ -117,7 +133,7 @@ def bark_relief(s, t, period, seed, ds, dt, octaves=BARK, fissures=0):
                 deep = np.maximum(deep, runs * np.exp(-(off / width) ** 2))
             h = h - w * deep * 6.5
             crack = np.maximum(crack, w * deep)
-    return h, crack, plate, flake
+    return Relief(h, crack, plate, flake)
 
 
 class Trunk:
@@ -125,7 +141,7 @@ class Trunk:
     the origin, +Z up; cross-sections are horizontal."""
 
     def __init__(self, rng, radius=120.0, height=650.0, entrance_height=430.0, entrance_azimuth=-60.0,
-                 entrance_radius=9.0, hollow=None, lean=(-0.07, 0.03)):
+                 entrance_radius=9.0, lip=LIP, lean=(-0.07, 0.03), fissures=FISSURES):
         self.R0, self.H = float(radius), float(height)
         self.cap = radius * 0.8
         self.Rref = radius * 1.1
@@ -137,7 +153,8 @@ class Trunk:
         self.seed = int(rng.integers(1, 2 ** 30))
         self.te, self.the = float(entrance_height), math.radians(entrance_azimuth)
         self.re = float(entrance_radius)
-        self.hollow = hollow or (1.45 * self.re, 1.6 * self.re)
+        self.hollow = (lip[0] * self.re, lip[1] * self.re)                  # the lip's outer edge, units
+        self.fissures = int(fissures)
         hollow = self.hollow
         self.rim = rng.uniform(0, 2 * math.pi, 3)
         self.cracks = rng.uniform(0, 2 * math.pi, 6)
@@ -194,7 +211,7 @@ class Trunk:
         worn = smoothstep(1.34 * re, 1.21 * re, d) * (1 - dark)                    # the polished edge: about 0.2 radius wide
         keep = 1.0 - rim
         s = tw * self.Rref
-        relief, groove, plate, flake = bark_relief(s, t, self.period, self.seed, ds, dt, fissures=11)
+        relief, crack, plate, flake = bark_relief(s, t, self.period, self.seed, ds, dt, fissures=self.fissures)
         fine = np.broadcast_to(smoothstep(1.2, 0.5, np.maximum(ds, dt)), th.shape)
         # on the roll: the bark's own texture at reduced depth, fine scales of wound wood, and a few shallow furrows
         # that run round with the lip, coming and going
@@ -220,7 +237,7 @@ class Trunk:
         pl = 0.5 + (plate - 0.5) * near
         col = blend(blend("#4a443f", "#77706a", smoothstep(0.0, 0.5, pl)), "#a09a90", smoothstep(0.5, 1.0, pl))
         col = blend(col, "#6b5644", smoothstep(0.45, 0.8, tone) * 0.7 * near) * (1.0 + 0.68 * (flake - 0.5) * near)[:, None]
-        crevice = np.clip(groove, 0, 1) ** 0.5
+        crevice = np.clip(crack, 0, 1) ** 0.5
         soft = 0.25 + 0.75 * near
         col = blend(col, "#110b07", crevice * 0.94 * soft * keep)
         col = blend(col, "#090604", smoothstep(-0.2, -2.6, relief) * 0.92 * soft * keep)
@@ -365,7 +382,8 @@ def limb_geo(path, radii, seed, sides=20, ridge=1.0):
     period = 2 * math.pi * rbar
     S, PH = np.meshgrid(s, ph, indexing="ij")
     octs = tuple((cw, ch, d * ridge) for cw, ch, d in ((rbar * 0.9, rbar * 3.2, rbar * 0.13), (rbar * 0.3, rbar * 1.0, rbar * 0.05)))
-    h, groove, plate, _ = bark_relief(PH * rbar, S, period, seed, period / sides * 0.5, max(float(seg.mean()), 1e-3) * 0.5, octs)
+    h, crack, plate, _ = bark_relief(PH * rbar, S, period, seed, period / sides, max(float(seg.mean()), 1e-3), octs,
+                                      detail=LIMB_DETAIL)
     lump = 1 + 0.09 * (flora.value_noise(S / (rbar * 2.5), PH * 0.0, seed + 3) - 0.5)
     rr = R[:, None] * lump + h * np.minimum(1.0, R[:, None] / rbar)
     V = (P[:, None, :] + rr[:, :, None] * (np.cos(PH)[:, :, None] * Nn[:, None, :] + np.sin(PH)[:, :, None] * B[:, None, :]))
@@ -375,8 +393,8 @@ def limb_geo(path, radii, seed, sides=20, ridge=1.0):
     a = (n - 1) * sides + np.arange(sides)
     tris = np.stack([np.full(sides, len(verts) - 1), a, (n - 1) * sides + (np.arange(sides) + 1) % sides], 1)
     col = blend(blend("#4a443f", "#77706a", smoothstep(0.0, 0.5, plate)), "#a09a90", smoothstep(0.5, 1.0, plate))
-    col = blend(blend(col, "#77706a", 0.5), "#110b07", groove ** 0.5 * 0.5)                 # limbs are seen from afar: low contrast
-    lich = smoothstep(0.5, 0.75, flora.value_noise(S / 40.0, PH * 1.3, seed + 4)) * (1 - groove)
+    col = blend(blend(col, "#77706a", 0.5), "#110b07", crack ** 0.5 * 0.5)                 # limbs are seen from afar: low contrast
+    lich = smoothstep(0.5, 0.75, flora.value_noise(S / 40.0, PH * 1.3, seed + 4)) * (1 - crack)
     col = blend(col, "#aab8a6", lich * 0.4).reshape(-1, 3)
     col = np.concatenate([col, col[-1:]])
     geo = Geo(verts, np.stack([i, j, j + sides, i + sides], 1), tris)
@@ -573,9 +591,10 @@ def apple(rng, radius=15.0, stalk=9.0):
 
 
 def mat_foliage(name, translucent=0.45, back="#f4a6bf", vary=0.04):
-    """Blossom and leaves of the crown, coloured from 'col'. A vertex whose colour has alpha 0 is a petal: its outer
-    face (the back of the flower) takes the deeper pink of an apple petal's back, its inner face stays as painted.
-    translucent lets light through petals and leaves; vary shifts the value a little per spray."""
+    """Blossom and leaves of the crown, coloured from 'col'. A vertex whose colour has alpha flora.PETAL_ALPHA (0),
+    as flora.apple_blossom marks its petals, is a petal: its outer face (the back of the flower) takes the deeper pink
+    of an apple petal's back, its inner face stays as painted. Everything else has alpha 1 (flora.paint). translucent
+    lets light through petals and leaves; vary shifts the value a little per spray."""
     m, N = kit.material(name)
     a = N.new("ShaderNodeAttribute", attribute_name="col")
     petal = N.math("SUBTRACT", 1.0, a.outputs["Alpha"], clamp=True)
@@ -641,7 +660,7 @@ def make_branch(collection=None, location=(0, 0, 0), toward=(1.0, 0.0, 0.15), se
 
 def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", seed=3, height=2000.0, spread=2700.0,
               trunk_radius=150.0, trunk_height=620.0, entrance_height=430.0, entrance_azimuth=-60.0,
-              entrance_radius=9.0, hollow=None, detail="far", detail_centre=(0.0, 0.0), glow=0.0, canopy=1.0, openness=0.72,
+              entrance_radius=9.0, lip=LIP, fissures=FISSURES, detail="far", detail_centre=(0.0, 0.0), glow=0.0, canopy=1.0, openness=0.72,
               blossom=None, leaf=None,
               apples=None, petal_fall=None, wind=(1.0, -0.3), ground_z=0.0, name="apple tree"):
     """Build the old apple tree and return a Tree handle.
@@ -651,8 +670,9 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
       blossom, leaf, apples and petal_fall (each 0..1) override the season's amounts.
     height, spread: the whole tree and the crown's width; trunk_radius at chest height; trunk_height to the fork.
     entrance_height above the ground; entrance_azimuth (degrees, before yaw; 0 is +X, -90 is -Y) is the side of the
-      trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); hollow: the half width and half height
-      of the rolled lip round it, out to where the bark's plates begin (default 1.45 and 1.6 entrance radii).
+      trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); lip: how far the rolled lip round it
+      reaches before the bark's plates begin, in entrance radii sideways and up and down (default LIP). fissures:
+      how many long deep fissures run round the trunk.
     detail: the trunk's mesh: "far", "near", "bee", or (fine step, fine radius, coarse step). It does not change the
       crown, whose sprays are the light kind at every level (make_branch builds full ones). detail_centre: where
       the fine patch of the mesh sits, in units to the right of the entrance and above it (toward the side of the
@@ -678,7 +698,8 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     rs = lambda *key: np.random.default_rng([seed, *key])
 
     # ---- trunk
-    tk = Trunk(rs(1), trunk_radius, trunk_height, entrance_height, entrance_azimuth, entrance_radius, hollow)
+    tk = Trunk(rs(1), trunk_radius, trunk_height, entrance_height, entrance_azimuth, entrance_radius, lip,
+               fissures=fissures)
     fine, fine_radius, coarse = DETAIL[detail] if isinstance(detail, str) else detail
     bark = mat_tree_bark(f"{name}.bark", glow=1.3 * glow)
     trunk = tk.mesh(fine, fine_radius, coarse, detail_centre).to_object(f"{name}.trunk", coll, root, bark)

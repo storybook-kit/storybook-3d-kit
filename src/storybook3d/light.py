@@ -55,6 +55,9 @@ PRESETS = {
         haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9", exposure=0.4),
 }
 HAZE_GROUP = "kit.haze"
+# how much of the sky's colour its light on the scene keeps (the camera still sees the full colour): below 1, white
+# things in shade stay a cool white instead of going blue
+SKY_LIGHT_SATURATION = 0.55
 
 
 def to_sun(azimuth, elevation):
@@ -134,7 +137,7 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
 
 
 def sky(stops, sun_dir, glow, glow_amount, ground, horizon_haze, clouds, cloud_lit, cloud_shade, cloud_band,
-        cloud_seed, cloud_scale, view, light, light_saturation=0.55):
+        cloud_seed, cloud_scale, view, light, light_saturation):
     """The painted sky as the scene's world. See outdoor() for the parameters."""
     w = bpy.data.worlds.new("sky")
     N = Nodes(w.node_tree)
@@ -200,11 +203,13 @@ def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, streng
     presets expose up a little, as a camera would).
     overrides: any preset value: elevation, sun_color, sun_strength, sun_angle (softness, degrees), sky (gradient
     stops [(0..1, '#hex')] from horizon to zenith), glow, glow_amount, sky_light (the sky's light on the scene
-    relative to how bright the camera sees it), sky_light_saturation (how much of the sky's colour its light keeps;
-    0.55 keeps white things in shade from going blue), fill_color, fill (relative to the sun), haze, haze_density (per
-    unit), clouds (0 none .. 1 heavy), cloud_lit, cloud_shade.
+    relative to how bright the camera sees it), sky_light_saturation (default SKY_LIGHT_SATURATION; 1 lights the
+    scene with the sky's full colour), fill_color, fill (relative to the sun), haze, haze_density (per unit), clouds
+    (0 none .. 1 heavy), cloud_lit, cloud_shade.
+    exposure=0.0 with sky_light_saturation=1.0 gives the light of the kit's first commit: the sky's full colour,
+    and no exposure for a low sun.
     """
-    v = dict(sky_light_saturation=0.55, exposure=0.0)
+    v = dict(sky_light_saturation=SKY_LIGHT_SATURATION, exposure=0.0)
     v.update(PRESETS[preset])
     unknown = sorted(set(overrides) - set(v))
     if unknown:
@@ -217,7 +222,7 @@ def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, streng
     sun_dir = to_sun(sun_azimuth, v["elevation"])
     world = sky(v["sky"], sun_dir, v["glow"], v["glow_amount"], ground, v["haze"], v["clouds"], v["cloud_lit"],
                 v["cloud_shade"], cloud_band, cloud_seed, cloud_scale, 1.0, v["sky_light"] * strength,
-                v.get("sky_light_saturation", 0.55))
+                v["sky_light_saturation"])
     sun = kit.sun_light(f"{name}.sun", sun_dir, v["sun_strength"] * strength, v["sun_color"], v["sun_angle"], collection)
     fill = kit.sun_light(f"{name}.fill", to_sun(sun_azimuth + 180.0, 38.0), v["sun_strength"] * v["fill"] * strength,
                          v["fill_color"], 30.0, collection)

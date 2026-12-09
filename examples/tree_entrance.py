@@ -4,8 +4,8 @@
     ... --set glow=1 --set time=sunset        the warm glow from inside, at sunset (HONEY-11, HONEY-12)
     ... --set bee=0                           without the bee
 
-A study, not a page: the entrance (3.6 cm across) sits left of centre with its worn lip and the hollow's collar round
-it; the plated bark runs off to the right, where the trunk turns away and the garden shows beyond, out of focus. One
+A study, not a page: the entrance (3.6 cm across) sits left of centre with its rolled lip of wound wood round it;
+the plated bark runs off to the right, where the trunk turns away and the garden shows beyond, out of focus. One
 Clover stands on the lip below the hole, for scale only.
 Every number can be overridden with --set name=value.
 """

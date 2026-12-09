@@ -32,6 +32,10 @@ from ..core import Geo, lin, lin3, rot, frame, unit, smoothstep
 
 # ------------------------------------------------------------------------------------------------- small helpers
 
+# the alpha of 'col' on a petal whose back a material shades apart (apple_blossom); paint() gives everything else 1.
+# It rides in 'col' because merged pieces keep only the attributes they all have (Geo.merge)
+PETAL_ALPHA = 0.0
+
 
 def paint(geo, rgb):
     """Set the per-vertex 'col' (and drop other attributes so pieces merge cleanly)."""
@@ -279,7 +283,7 @@ def apple_blossom(rng, size=3.4, stamens=13, light=False):
     col = blend("#fffdfb", "#fbc4d4", blush * rng.uniform(0.25, 0.8))
     col = blend("#f3f6d8", col, smoothstep(0.0, 0.16, u))
     petal = paint(p, col)
-    petal.attrs["col"][:, 3] = 0.0                                                   # marks a petal (see apple_tree.mat_foliage)
+    petal.attrs["col"][:, 3] = PETAL_ALPHA
     geos = [ring(petal, 5, radius=0.25, tilt=rng.uniform(14, 30), spin0=rng.uniform(0, 72))]
     geos.append(paint(kit.uv_sphere((0.5, 0.5, 0.3), 8, 5), lin3("#c9d266")))
     for k in range(stamens):
