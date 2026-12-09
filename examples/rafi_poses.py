@@ -21,7 +21,7 @@ SAMPLES = 96
 WORDS = None
 SPREAD = False
 # label, pose, hand that holds the glass or the apple, outfit, expression, turn (degrees, + to his left)
-FIGURES = (("crouch", "crouch_glass", "R", "summer", "wonder", 28.0),
+FIGURES = (("crouch", "crouch_glass", "L", "summer", "wonder", -26.0),
            ("apple", "stand_apple", "R", "autumn", "happy_smile", 14.0),
            ("kneel", "kneel_glass", "R", "summer", "concentrating", -38.0),
            ("eye", "eye_lens", "R", "summer", "gentle_smile", -4.0))
@@ -62,33 +62,44 @@ def build(params):
     lod, spacing, only = g("lod", 1), g("spacing", 440.0), g("only", None)
     figures = [f for f in FIGURES if only in (None, f[0])]
     x0 = -spacing * (len(figures) - 1) / 2
-    for i, (label, pose, side, outfit, expression, turn) in enumerate(figures):
-        other = "L" if side == "R" else "R"
-        changes = {"head_nod": g("eye_nod", EYE_NOD)} if pose == "eye_lens" else {}
-        root = child.make_child(coll, outfit, child.named_pose(pose, side=side, **changes), g(f"{label}_expression", expression),
-                                lod=lod, location=(x0 + i * spacing, 0.0, 0.0), rotation=g(f"{label}_turn", turn),
-                                name=f"Rafi {label}")
-        glass = props.magnifying_glass(coll, name=f"glass {label}")
-        if pose == "stand_apple":
-            child.place_in_hand(root, side, props.apple(coll, name=f"apple {label}"))
-            child.place_in_hand(root, other, glass, roll=90.0)
-        else:                                      # the lens faces the eye that looks through it
-            child.place_in_hand(root, side, glass, face=child.frame_matrix(root, f"eye_{side}")[:3, 3])
-        _roots[label] = root
 
+    def make(i, lens_to=None):
+        label, pose, side, outfit, expression, turn = figures[i]
+        changes = {"head_nod": g("eye_nod", EYE_NOD)} if pose == "eye_lens" else {}
+        return child.make_child(coll, outfit, child.named_pose(pose, side=side, **changes), g(f"{label}_expression", expression),
+                                lod=lod, location=(x0 + i * spacing, 0.0, 0.0), rotation=g(f"{label}_turn", turn),
+                                lens_to=lens_to, name=f"Rafi {label}")
+
+    # the camera: a long lens looking a little down on the row; for a test, close on one figure
     zoom = g("zoom", "sheet")
     lens = 85.0
     if zoom == "sheet":
         target, width = np.array([0.0, 0.0, g("aim_z", 240.0)]), spacing * (len(FIGURES) - 1) + g("margin", 500.0)
     else:
-        first = _roots[figures[0][0]]
-        head = child.frame_matrix(first, "head")[:3, 3]
+        probe = child.Rig({**child.DEFAULT_POSE, **child.named_pose(figures[0][1], side=figures[0][2])},
+                          dict(child.DEFAULT_EXPRESSION)).J["head"]              # where his head will be
+        head = np.array([x0, 0.0, 0.0]) + kit.rot("z", g(f"{figures[0][0]}_turn", figures[0][5])) @ probe
         target, width = {"face": (head + [0, 0, -6.0], 230.0), "bust": (head + [0, -30.0, -80.0], 460.0),
                          "body": (np.array([head[0], -40.0, 0.5 * head[2] + 40.0]), 660.0 * W / H)}[zoom]
     yaw, rise = math.radians(g("cam_yaw", 0.0)), g("cam_rise", 200.0 if zoom == "sheet" else 0.0)
     dist = width * lens / 36.0
     cam_at = target + dist * np.array([math.sin(yaw), -math.cos(yaw), 0.0]) + [0.0, 0.0, rise]
     kit.camera("camera", tuple(cam_at), tuple(target), lens=lens, clip=(10.0, 60000.0))
+
+    for i, (label, pose, side, outfit, expression, turn) in enumerate(figures):
+        other = "L" if side == "R" else "R"
+        # the crouching figure holds his glass out to the right of the frame with its face to the camera, as on
+        # HONEY-01
+        root = make(i, lens_to=cam_at if pose == "crouch_glass" else None)
+        glass = props.magnifying_glass(coll, name=f"glass {label}")
+        if pose == "stand_apple":
+            child.place_in_hand(root, side, props.apple(coll, name=f"apple {label}"))
+            child.place_in_hand(root, other, glass, roll=90.0)
+        elif pose == "crouch_glass":
+            child.place_in_hand(root, side, glass)
+        else:                                      # the lens faces the eye that looks through it
+            child.place_in_hand(root, side, glass, face=child.frame_matrix(root, f"eye_{side}")[:3, 3])
+        _roots[label] = root
 
     k = g("key", 2.6)
     aim = (0.0, 0.0, 260.0)
