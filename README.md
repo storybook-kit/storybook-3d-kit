@@ -38,6 +38,7 @@ In a clone, with [uv](https://docs.astral.sh/uv/):
 ```
 uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "comparison" group adds Mitsuba)
 .venv/bin/storybook3d render examples/clover_portrait.py --out out/clover.png --scale 0.25 --samples 32
+.venv/bin/storybook3d build examples/clover_portrait.py              # build only: layout boxes and problems
 .venv/bin/storybook3d verify out/clover.json
 .venv/bin/storybook3d repeat examples/clover_portrait.py             # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?

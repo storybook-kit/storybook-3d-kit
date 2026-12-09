@@ -14,7 +14,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
 | `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
-| `src/storybook3d/cli.py` | the `storybook3d render`, `verify` and `repeat` commands |
+| `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands |
 | `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`) |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
 | `src/storybook3d/light.py` | lighting presets by time of day and place |
@@ -50,6 +50,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 tools/q .venv/bin/storybook3d render <shot.py> --out page.png              # full size, prints the sha256
 tools/q .venv/bin/storybook3d render <shot.py> --out p.png --scale 0.25 --samples 16    # quick preview
 tools/q .venv/bin/storybook3d render <shot.py> --out c.png --crop 2200,500,600,450       # native-pixel detail
+.venv/bin/storybook3d build <shot.py> [--set key=value]                    # build only: boxes, problems, hash
 tools/q .venv/bin/storybook3d verify page.json                              # render again, compare hashes
 tools/q .venv/bin/storybook3d repeat <shot.py>                              # 5 small renders in new processes agree?
 .venv/bin/python -m storybook3d.wordsband page.png [--where bottom] [--overlay mask.png]   # words band calm?
