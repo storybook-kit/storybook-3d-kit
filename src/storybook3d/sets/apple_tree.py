@@ -570,7 +570,8 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     entrance_height above the ground; entrance_azimuth (degrees, before yaw; 0 is +X, -90 is -Y) is the side of the
       trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); hollow: the half width and half height
       of the collar round it.
-    detail: "far", "near", "bee", or (fine step, fine radius, coarse step). glow: 0 for a dark hollow, about 1 for
+    detail: the trunk's mesh: "far", "near", "bee", or (fine step, fine radius, coarse step). It does not change the
+      crown, whose sprays are the light kind at every level (make_branch builds full ones). glow: 0 for a dark hollow, about 1 for
       a warm amber glow from inside. canopy: share of the sprays to keep (1 is the full crown). openness: how far the
       crown breaks into separate masses of blossom or leaf with sky and branches between (0 an even dome, 1 only
       the masses).

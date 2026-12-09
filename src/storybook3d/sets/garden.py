@@ -317,7 +317,8 @@ def make_garden(season="spring", seed=1, view=None, layout=None, heroes=(), clea
     near: the radius round the camera where the lawn is separate tufts and leaves; lod_distances: where the lawn
       tiles step down a level, and flower_lod_distances: where the flowers, bushes and canes do (both as seen through
       a 35 mm lens); density scales the planting everywhere (0.5 for a quick preview).
-    tree: overrides for apple_tree.make_tree (for example dict(detail="bee", glow=1.0)).
+    tree: overrides for apple_tree.make_tree (for example dict(glow=1.0, openness=0.5)). Its `detail` follows the
+      camera's distance and sets only the trunk's mesh; a shot among the blossom adds apple_tree.make_branch.
     include: the parts to build, default all of PARTS.
     regions: clover_patch (center, radius), bed (center, half, turn, inside(x, y)), bean_row (a, b), birdbath
       (center, water_z, radius, rim_z, rim_radius, perches: world points on the pebbles), tree (base, handle), house
