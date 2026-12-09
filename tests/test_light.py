@@ -34,6 +34,18 @@ class HazeSampling(unittest.TestCase):
         N.output(N.new("ShaderNodeEmission").outputs[0])
         self.assertEqual(light.add_haze(m).cycles.emission_sampling, "AUTO")
 
+    def test_emission_inside_a_group_keeps_the_default(self):
+        import bpy
+        g = bpy.data.node_groups.new("haze-test.glow-group", "ShaderNodeTree")
+        g.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+        em, out = g.nodes.new("ShaderNodeEmission"), g.nodes.new("NodeGroupOutput")
+        g.links.new(em.outputs[0], out.inputs[0])
+        m, N = kit.material("haze-test.group")
+        node = N.new("ShaderNodeGroup")
+        node.node_tree = g
+        N.output(node.outputs[0])
+        self.assertEqual(light.add_haze(m).cycles.emission_sampling, "AUTO")
+
 
 if __name__ == "__main__":
     unittest.main()
