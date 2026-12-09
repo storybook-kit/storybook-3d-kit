@@ -70,15 +70,21 @@ def plane_normal(points):
 class Curl(unittest.TestCase):
     """The loop at Clover's left antenna tip: its radius, the plane it rolls in, and the taper along it."""
 
-    def test_true_is_the_default_radius(self):
+    def test_only_a_kind_that_curls_has_a_loop(self):
+        self.assertEqual(bee.antennae_of(bee.design_for("clover"))["curl_radius"], bee.CURL_R)
+        self.assertEqual(bee.antennae_of(bee.design_for("worker"))["curl_radius"], 0.0)
+        self.assertEqual(bee.antennae_of(bee.design_for("worker", curl=True, curl_radius=0.3))["curl_radius"], 0.3)
+
+    def test_path_length_follows_the_radius(self):
         body, pose = clover_head()
-        self.assertTrue(np.array_equal(bee.antenna_path(body, "L", pose, True),
-                                       bee.antenna_path(body, "L", pose, bee.CURL_R)))
+        for r in (0.05, bee.CURL_R, 0.2, 0.4):
+            self.assertEqual(len(bee.antenna_path(body, "L", pose, r)), bee._STEM_STEPS + bee._loop_steps(r))
+        self.assertEqual(bee._loop_steps(0.05), bee._LOOP_STEPS)
 
     def test_only_the_left_antenna_curls(self):
         body, pose = clover_head()
         self.assertEqual(len(bee.antenna_path(body, "R", pose, 0.4)), bee._STEM_STEPS)
-        self.assertEqual(len(bee.antenna_path(body, "L", pose, False)), bee._STEM_STEPS)
+        self.assertEqual(len(bee.antenna_path(body, "L", pose, 0.0)), bee._STEM_STEPS)
 
     def test_a_larger_radius_scales_the_loop_and_keeps_the_stem(self):
         body, pose = clover_head()
@@ -97,7 +103,7 @@ class Curl(unittest.TestCase):
 
     def test_face_turns_the_loop_flat_to_a_point(self):
         body, pose = clover_head()
-        path = bee.antenna_path(body, "L", pose, False)
+        path = bee.antenna_path(body, "L", pose)
         end, tan = path[-1], bee.unit(path[-1] - path[-2])
         side = bee.unit(np.cross(tan, [0.0, 0.0, 1.0]))
         eye = end + 5.0 * side + 1.0 * np.array([0.0, 0.0, 1.0])
@@ -108,7 +114,7 @@ class Curl(unittest.TestCase):
 
     def test_face_along_the_tip_keeps_the_upright_loop(self):
         body, pose = clover_head()
-        path = bee.antenna_path(body, "L", pose, False)
+        path = bee.antenna_path(body, "L", pose)
         ahead = path[-1] + 5.0 * bee.unit(path[-1] - path[-2])
         self.assertTrue(np.array_equal(bee.antenna_path(body, "L", pose, 0.4, face=ahead),
                                        bee.antenna_path(body, "L", pose, 0.4)))
@@ -125,9 +131,66 @@ class Curl(unittest.TestCase):
         self.assertTrue(np.all(np.diff(fine) > 0))
         self.assertEqual(fine[-1], 1.0)
 
-    def test_make_bee_refuses_unknown_design_numbers(self):
+    def test_width_scales_the_antennae_and_their_beads(self):
+        body, pose = clover_head()
+        paths = np.concatenate([bee.antenna_path(body, s, pose, bee.CURL_R) for s in ("L", "R")])
+
+        def off_axis(width):
+            v = bee.antennae_geo(body, pose, {}, 10, None, bee.CURL_R, width).verts
+            return np.sqrt(((v[:, None, :] - paths[None]) ** 2).sum(-1).min(1))
+        ratio = off_axis(2.0) / off_axis(1.0)
+        self.assertAlmostEqual(float(np.median(ratio)), 2.0, delta=0.02)
+
+
+class DesignOverrides(unittest.TestCase):
+    """design_for's overrides: a number given is the number used, and one that would do nothing is refused."""
+
+    def test_a_given_number_wins_over_a_workers_variation(self):
+        varied, given = bee.design_for("worker", 3), bee.design_for("worker", 3, size=1.2)
+        self.assertEqual(given["size"], 1.2)
+        self.assertEqual({k: v for k, v in given.items() if k != "size"},
+                         {k: v for k, v in varied.items() if k != "size"})
+
+    def test_refused(self):
+        for kind, over, says in (("clover", {"curl_radus": 0.4}, "curl_radus"),
+                                 ("clover", {"vary": 1.0}, "worker"),
+                                 ("worker", {"curl_radius": 0.4}, "curl=True"),
+                                 ("clover", {"curl_radius": 0.0}, "above 0"),
+                                 ("clover", {"antenna_width": -1.0}, "above 0")):
+            with self.subTest(over=over), self.assertRaisesRegex(ValueError, says):
+                bee.design_for(kind, **over)
+
+    def test_make_bee_refuses_before_building(self):
         with self.assertRaisesRegex(ValueError, "curl_radus"):
             bee.make_bee(None, "clover", design={"curl_radus": 0.4})
+
+
+class CurlFace(unittest.TestCase):
+    """make_bee takes curl_face as a world point and turns her loop to it."""
+
+    def test_world_point_reaches_the_loop_in_head_space(self):
+        import bpy
+        coll = bpy.data.collections.new("curl-face-test")
+        bpy.context.scene.collection.children.link(coll)
+        eye = (1.0, 0.8, 6.0)                                      # above her: an upright loop is edge on
+        try:
+            root = bee.make_bee(coll, "clover", {"preset": "stand", "curl_face": eye}, lod=1, location=(0.4, 0.2, 0.0),
+                                heading=(1.0, 1.0, 0.0), scale=1.3, name="CurlFace", design={"curl_radius": 0.3})
+            info = bee.rig(root)
+            body, M = info["body"], info["matrix"]
+            face = bee.apply(np.linalg.inv(body.H), bee.apply(np.linalg.inv(M), np.array(eye)))
+            want = bee.antennae_geo(body, info["pose"], {}, bee.LOD[1]["sides"] - 2, face, 0.3).verts
+            unturned = bee.antennae_geo(body, info["pose"], {}, bee.LOD[1]["sides"] - 2, None, 0.3).verts
+            me = bpy.data.objects[f"{root.name}.antennae"].data
+            got = np.empty(len(me.vertices) * 3)
+            me.vertices.foreach_get("co", got)
+            got = got.reshape(-1, 3)
+            self.assertTrue(np.allclose(got, want, atol=1e-5))
+            self.assertFalse(np.allclose(got, unturned, atol=1e-3))
+        finally:
+            for ob in list(coll.all_objects):
+                bpy.data.objects.remove(ob)
+            bpy.data.collections.remove(coll)
 
 
 if __name__ == "__main__":

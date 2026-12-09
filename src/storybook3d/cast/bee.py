@@ -91,8 +91,9 @@ KINDS = {
     "worker": dict(vary=1.0),
     "sister": dict(size=0.95, fuzz_len=1.12, fuzz_bright=0.08, hue=-0.2),
 }
-DESIGN = dict(curl=False, curl_radius=CURL_R, antenna_width=1.0, wear=0.0, bald=0.0, queen=0.0, size=1.0, fuzz_len=1.0, fuzz_bright=0.0, hue=0.0, value=1.0,
-              vary=0.0)
+DESIGN = dict(curl=False, curl_radius=CURL_R, antenna_width=1.0,
+              wear=0.0, bald=0.0, queen=0.0, size=1.0,
+              fuzz_len=1.0, fuzz_bright=0.0, hue=0.0, value=1.0, vary=0.0)
 
 DEFAULT_POSE = dict(
     pitch=16.0,        # nose up, degrees (relative to the surface when standing)
@@ -227,13 +228,26 @@ def expression(name="neutral", **over):
     return {**EXPRESSIONS[name], **over}
 
 
-def design_for(kind, seed=7):
-    """The design numbers of a kind; a worker's vary with the seed."""
+def design_for(kind, seed=7, **over):
+    """The design numbers of a kind; a worker's vary with the seed. `over` replaces any of them after that
+    variation, so a number given is the number used. vary belongs to the kind (a bee that varies is a "worker");
+    curl_radius needs a kind that curls, or curl=True; curl_radius and antenna_width must be above 0."""
+    unknown = sorted(set(over) - set(DESIGN))
+    if unknown:
+        raise ValueError(f"unknown design numbers {unknown}; known: {sorted(DESIGN)}")
+    if "vary" in over:
+        raise ValueError('vary belongs to the kind: make a "worker" for a bee that varies')
     d = {**DESIGN, **KINDS[kind]}
     if d["vary"]:
         r = np.random.default_rng([seed, 5])
         d.update(size=d["size"] * r.uniform(0.94, 1.05), hue=r.uniform(-0.45, 0.6), value=r.uniform(0.9, 1.05),
                  fuzz_len=r.uniform(0.86, 1.1), fuzz_bright=r.uniform(-0.06, 0.05))
+    d.update(over)
+    if "curl_radius" in over and not d["curl"]:
+        raise ValueError(f"curl_radius does nothing on a {kind} without curl=True")
+    for k in ("curl_radius", "antenna_width"):
+        if not d[k] > 0:
+            raise ValueError(f"{k} must be above 0, not {d[k]}")
     return d
 
 
@@ -611,14 +625,21 @@ def eye_geos(body, side, detail=(48, 24)):
 
 
 _STEM_STEPS, _LOOP_STEPS = 56, 29      # points on an antenna up to its tip, and on a loop of radius CURL_R
+_ELBOW_SPAN = 44                       # the elbow is the sharpest bend among the stem's first 44 points
 
 
-def antenna_path(body, side, pose, curl, target=None, face=None):
+def _loop_steps(radius):
+    """Points on a loop of this radius: a larger loop is drawn as finely as one of CURL_R."""
+    return max(_LOOP_STEPS, round(_LOOP_STEPS * radius / CURL_R))
+
+
+def antenna_path(body, side, pose, curl_radius=0.0, target=None, face=None):
     """Head-local polyline: the scape, a straight first segment rising from the face; one clear elbow (about 110
-    degrees at rest); the flagellum, a longer segment angling forward and out. With curl the LEFT one ends in a
-    loop beyond that: curl is its radius in head units (True: CURL_R; 0 or False: no loop). The loop rolls up and
-    back from the tip, in the tip's vertical plane, or turned flat to the head-local point `face` (unless the tip
-    points within about 17 degrees of it). target (head-local) makes the tip reach for a point."""
+    degrees at rest); the flagellum, a longer segment angling forward and out. With a curl_radius above 0 (head
+    units) the LEFT one ends in a loop of that radius beyond that, rolling up and back from the tip: in the tip's
+    vertical plane, or turned flat to the head-local point `face` (unless the tip points within about 17 degrees of
+    it). target (head-local) makes the tip reach for a point. Returns _STEM_STEPS points, plus _loop_steps(radius)
+    for a loop."""
     sx = 1.0 if side == "L" else -1.0
     base = body.antenna_base[side] * 0.96
     perk, fwd = pose["antenna_perk"], pose["antenna_fwd"]
@@ -637,7 +658,8 @@ def antenna_path(body, side, pose, curl, target=None, face=None):
     pts = [base, base + 0.5 * l1 * d1, elbow - 2.5 * f * d1, elbow - f * d1, elbow + f * d2, elbow + 2.5 * f * d2]
     pts += [elbow + l2 * ti * d2 + np.array([0, 0, 0.04]) * ti ** 2 for ti in np.linspace(0.3, 1.0, 5)]    # a slight lift
     path = kit.polyline(np.array(pts), _STEM_STEPS)
-    if side == "L" and curl:
+    R = float(curl_radius)
+    if side == "L" and R > 0.0:
         end, tan = path[-1], unit(path[-1] - path[-2])
         upv = unit(np.array([0, 0, 1.0]) - tan * tan[2])
         if face is not None:
@@ -645,9 +667,8 @@ def antenna_path(body, side, pose, curl, target=None, face=None):
             if np.linalg.norm(flat) > 0.3:
                 flat = unit(flat)
                 upv = flat if flat @ upv >= 0.0 else -flat
-        R = CURL_R if curl is True else float(curl)
         c = end + R * upv
-        a = np.linspace(0, math.radians(405), max(_LOOP_STEPS, round(_LOOP_STEPS * R / CURL_R)) + 1)[1:]
+        a = np.linspace(0, math.radians(405), _loop_steps(R) + 1)[1:]
         shrink = 1.0 - 0.18 * a / a[-1]
         side_drift = np.cross(tan, upv) * (R / 4) * sx
         loop = [c + shrink_i * R * (math.sin(ai) * tan - math.cos(ai) * upv) + side_drift * (ai / a[-1])
@@ -668,18 +689,23 @@ def _taper(n):
     return np.concatenate([full[:_STEM_STEPS], at])
 
 
-def antennae_geo(body, pose, design, targets, sides=10, face=None):
-    """Both antennae in head space, curled and as thick as `design` says (curl, curl_radius, antenna_width).
-    targets: {"L": head-local point or None, "R": ...}; face: head-local point a loop turns flat to."""
-    curl = design["curl"] and design["curl_radius"]
-    w = design["antenna_width"]
+def antennae_of(design):
+    """antennae_geo's curl_radius and width for a bee of these design numbers."""
+    return dict(curl_radius=design["curl_radius"] if design["curl"] else 0.0, width=design["antenna_width"])
+
+
+def antennae_geo(body, pose, targets, sides=10, face=None, curl_radius=0.0, width=1.0):
+    """Both antennae in head space. targets: {"L": head-local point or None, "R": ...}; face: head-local point a
+    loop turns flat to; curl_radius: the loop at the left tip (0: none); width: thickness factor of the antennae
+    and their beads."""
+    w = width
     geos = []
     for side in ("L", "R"):
-        path = antenna_path(body, side, pose, curl, targets.get(side), face)
+        path = antenna_path(body, side, pose, curl_radius, targets.get(side), face)
         u = _taper(len(path))
         g = kit.tube(path, (0.056 - 0.026 * u ** 0.8) * w, sides)
         tip = kit.uv_sphere(0.046 * w, max(6, sides), max(4, sides * 2 // 3)).transformed(frame(path[-1]))
-        bend = np.linalg.norm(np.diff(path[:44], n=2, axis=0), axis=1)              # the elbow: a small bead on the joint
+        bend = np.linalg.norm(np.diff(path[:_ELBOW_SPAN], n=2, axis=0), axis=1)    # the elbow: a bead on the joint
         joint = kit.uv_sphere(0.058 * w, max(6, sides), max(4, sides * 2 // 3)).transformed(
             frame(path[1 + int(np.argmax(bend))]))
         geos += [g, tip.with_attr("along", 1.0), joint.with_attr("along", 0.4)]
@@ -1130,7 +1156,8 @@ def _crowd_objects(name, coll, parent, mats, body, geo, legs, pellets, pose, des
     """A crowd bee as three objects: one vertex-coloured mesh (skin, legs, antennae, eyes, pellets), the wings and a
     hint of fuzz. M bakes a frame into the geometry (instancing sources sit at the origin with no transform)."""
     parts = [geo, _flat(legs, DARK)]
-    parts.append(_flat(antennae_geo(body, pose, design, targets, L["sides"], face).transformed(body.H), DARK))
+    parts.append(_flat(antennae_geo(body, pose, targets, L["sides"], face, **antennae_of(design)).transformed(body.H),
+                       DARK))
     if pellets is not None:
         parts.append(_flat(pellets, _pollen_rgba(pollen_color, 1.0)))
     for side in ("L", "R"):
@@ -1177,17 +1204,14 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
         location is the point of the surface under her thorax, normal the surface normal, heading an optional
         direction to face (else pose yaw about the normal, see surface_basis).
     scale: multiplies the kind's own size (the Queen's 1.13, a worker's seeded 0.94..1.05).
-    design: design numbers (DESIGN) that replace the kind's, after a worker's seeded variation; for example
-        {"curl_radius": 0.4} so Clover's loop reads when she is small on the page.
+    design: design numbers (DESIGN) that replace the kind's (see design_for); for example {"curl_radius": 0.4} so
+        Clover's loop reads when she is small on the page.
 
     Objects of note: '<name>.cornea.L' / '.R' (lod 0, 1), collection '<name>.eyes', empty '<name>.mouth'.
     A pose with waggle keys the root's swing for one frame of motion blur: call enable_motion_blur() in the shot.
     """
     name = name or kind.capitalize()
-    unknown = sorted(set(design or {}) - set(DESIGN))
-    if unknown:
-        raise ValueError(f"unknown design numbers {unknown}; known: {sorted(DESIGN)}")
-    design = {**design_for(kind, seed), **(design or {})}
+    design = design_for(kind, seed, **(design or {}))
     pose, expr = _resolve(pose, expression, design, seed)
     L = dict(LOD[lod])
     if cell is not None:
@@ -1258,7 +1282,7 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
         if lash is not None:
             lash.to_object(f"{name}.lash.{side}", collection, root, mats["dark"], matrix=E)
     kit.receivers_collection(f"{name}.eyes", corneas)
-    antennae_geo(body, pose, design, targets, L["sides"] - 2, face).to_object(
+    antennae_geo(body, pose, targets, L["sides"] - 2, face, **antennae_of(design)).to_object(
         f"{name}.antennae", collection, root, mats["dark"], matrix=body.H)
     ocelli_geo(body, (16, 10) if lod == 0 else (10, 6)).to_object(f"{name}.ocelli", collection, root, mats["bead"],
                                                                  matrix=body.H)
