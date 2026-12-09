@@ -100,8 +100,8 @@ def build(params):
         _roots[name] = bee.make_bee(
             bees, kind, pose={**pose, "yaw": yaw, "head_turn": g("head_turn", 36.0)}, expression=expr, lod=lod,
             location=(x, 0.0, 0.0), name=name, fuzz_density=g("fuzz_density", 5200.0) if lod == 0 else None, **extra)
-    aim = (g("aim_x", 1.2), 0.0, g("aim_z", 2.5))
-    cam = stage(g, bees, aim, g("span", 36.6))
+    aim = (g("aim_x", 1.2), 0.0, g("aim_z", 2.2))
+    cam = stage(g, bees, aim, g("span", 37.5), cam_height=g("cam_height", 0.07))    # at their eye level: faces first
     eye_light(g, cam, list(_roots.values()), aim)
 
 

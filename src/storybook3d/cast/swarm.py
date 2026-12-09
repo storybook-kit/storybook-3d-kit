@@ -205,6 +205,7 @@ def _instance(name, variants, weights, positions, R, rng, collection, scale=(0.9
             ob = kit.scatter(f"{name}.at.{k}.{src.name.rsplit('.', 1)[-1]}", src, positions[m], eul[m], scl[m], collection)
             ob.data.attributes.new("tint", "FLOAT_COLOR", "POINT").data.foreach_set("color", tint[m].astype(np.float32).ravel())
             ob.visible_shadow = src.visible_shadow
+            bee._rigid([ob])
             obs.append(ob)
     return obs
 
