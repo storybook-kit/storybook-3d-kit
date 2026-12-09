@@ -66,6 +66,11 @@ FACE_FILL = (((48.0, -29.0, -9.0), 25.5, 10.0), ((22.0, -44.0, -52.0), 17.0, 14.
 CHIN_C, CHIN_R = (0.0, -46.0, -58.0), 13.0
 EYE_C, EYE_R = (34.0, -38.5, -6.0), 24.0      # left eye centre; the right is mirrored
 EYE_YAW = 5.0                 # the eye sockets face a little outward
+# where he looks: the eyes take the first few degrees of a gaze and the head follows for the rest (see head_follow)
+EYE_EASE = (8.0, 6.0)         # how far the eyes turn (sideways, up or down, degrees) before the head starts to follow
+EYE_LIMIT = (24.0, -20.0, 18.0)   # the most they turn: sideways, down, up
+GAZE_NEAR = 700.0             # the nearest point the two eyes converge on, units
+HEAD_LIMIT = (60.0, -36.0, 32.0)  # how far the head follows a gaze from the chest: to a side, up, down (degrees)
 IRIS_R = 13.6
 LID = 2.4                     # lid thickness over the ball
 SOCKET = 9.5                  # how deep the socket is opened behind the lids (deeper than the iris's dish)
@@ -88,6 +93,11 @@ PHALANX = (0.44, 0.31, 0.25)
 GRIP_TILT = 12.0              # a held handle runs across the palm, tilted this much toward the fingers
 RELAXED = ((14, 22, 14), (17, 26, 16), (21, 30, 18), (26, 34, 20))
 
+# clothes
+SLEEVE_R = (16.3, 1.6)        # the tee's short sleeve: radius at the shoulder, and how much it widens by the elbow
+SLEEVE_OUT = 2.2              # how far a sleeve sits outward from the arm, so it clears the body at the armpit
+LAP_HIP_FLEX = 30.0           # hip flexion (degrees) from which the thighs count as raised into a lap the top rests on
+
 DEFAULT_POSE = dict(
     turn=0.0, lean=0.0, roll=0.0,       # pelvis: about up (+ to his left), forward, sideways (degrees)
     pelvis_height=None,                 # None: the lowest foot, knee or seat rests on the ground (z = 0)
@@ -103,11 +113,6 @@ DEFAULT_POSE = dict(
     elbow_L=10.0, elbow_R=10.0,         # bend
     hand_L=None, hand_R=None,           # dict, see Rig._arm: reach targets, orientation, what it holds, finger curl
 )
-
-EYE_EASE = (8.0, 6.0)         # how far the eyes turn (sideways, up or down, degrees) before the head starts to follow
-EYE_LIMIT = (24.0, -20.0, 18.0)   # the most they turn: sideways, down, up
-GAZE_NEAR = 700.0             # the nearest point the two eyes converge on, units
-HEAD_LIMIT = (60.0, -36.0, 32.0)  # how far the head follows a gaze from the chest: to a side, up, down (degrees)
 
 DEFAULT_EXPRESSION = dict(
     eye_open=0.85,      # upper lid: 0.6 sleepy .. 0.85 relaxed .. 1.1 wide
@@ -340,6 +345,16 @@ def loop_tube(verts, loop, radius, sides=8, smooth=3):
 # ------------------------------------------------------------------------------------------------- the skeleton
 
 
+def head_follow(yaw, pitch, follow):
+    """How far the head turns and nods (degrees: + to his left, + down, as head_turn and head_nod) to follow a gaze
+    `yaw` degrees to his left and `pitch` up of where his head faces. The eyes take the first EYE_EASE degrees;
+    the head takes `follow` (0..1) of the rest sideways and three quarters of that up or down, so a downward look
+    keeps his face in view."""
+    dturn = follow * (yaw - float(np.clip(yaw, -EYE_EASE[0], EYE_EASE[0])))
+    dnod = -(0.75 * follow * (pitch - float(np.clip(pitch, -EYE_EASE[1], EYE_EASE[1]))))
+    return dturn, dnod
+
+
 class Rig:
     """The posed skeleton, the skin and cloth distance fields built on it, and the frames a shot can refer to.
 
@@ -411,22 +426,23 @@ class Rig:
             self.eye_M[s] = np.stack([Rz @ [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], Rz @ [0.0, -1.0, 0.0]], 1)   # x left, y up, z out
         turn, nod = float(pose["head_turn"]), float(pose["head_nod"])
         self._place_head(turn, nod)
-        if pose["gaze"] is not None and pose["head_follow"] > 0:
-            # a wide gaze: the eyes take the first few degrees, the head turns for most of the rest
-            try:
-                d = unit(self.point(pose["gaze"]) - apply(F["head"], [0.0, EYE_C[1], EYE_C[2]])) @ F["head"][:3, :3]
-            except KeyError:                                       # a gaze that names a hand: no following
-                d = np.array([0.0, -1.0, 0.0])
+        # a wide gaze turns the head, from where the pose's own head_turn and head_nod put it. A gaze at something
+        # placed after the head (a hand) leaves the head where the pose put it; _gaze() still aims the eyes there
+        target = None if pose["gaze"] is None else self._placed_point(pose["gaze"])
+        if target is not None and pose["head_follow"] > 0:
+            d = unit(target - apply(F["head"], [0.0, EYE_C[1], EYE_C[2]])) @ F["head"][:3, :3]
             yaw, pitch = math.degrees(math.atan2(d[0], -d[1])), math.degrees(math.asin(np.clip(d[2], -1, 1)))
-            turn += pose["head_follow"] * (yaw - float(np.clip(yaw, -EYE_EASE[0], EYE_EASE[0])))
-            nod -= 0.75 * pose["head_follow"] * (pitch - float(np.clip(pitch, -EYE_EASE[1], EYE_EASE[1])))
-            turn, nod = float(np.clip(turn, -HEAD_LIMIT[0], HEAD_LIMIT[0])), float(np.clip(nod, HEAD_LIMIT[1], HEAD_LIMIT[2]))
+            dturn, dnod = head_follow(yaw, pitch, pose["head_follow"])
+            turn = float(np.clip(turn + dturn, -HEAD_LIMIT[0], HEAD_LIMIT[0]))
+            nod = float(np.clip(nod + dnod, HEAD_LIMIT[1], HEAD_LIMIT[2]))
             self._place_head(turn, nod)
         self.head_angles = (turn, nod, float(pose["head_tilt"]))
         J["neck"], J["head"] = F["neck"][:3, 3], F["head"][:3, 3]
 
         # arms
         self.hands = {}
+        self.grip_roll = {s: 0.0 for s, _ in SIDES}     # how far a held glass is turned about its handle (degrees)
+        self._hand_mirror = {}
         for s, sx in SIDES:
             J[f"shoulder_{s}"] = apply(F["chest"], np.array(SHOULDER) * [sx, 1, 1])
         for s, sx in SIDES:
@@ -445,6 +461,12 @@ class Rig:
             F[f"eye_{s}"] = F["head"] @ frame(np.array(EYE_C) * [sx, 1, 1], self.eye_M[s])
 
     # -- places and directions named in a pose
+    def _placed_point(self, v):
+        """point(v), or None while v names a frame or joint that has not been placed yet."""
+        if isinstance(v, (tuple, list)) and len(v) == 2 and isinstance(v[0], str) and v[0] not in self.F and v[0] not in self.J:
+            return None
+        return self.point(v)
+
     def point(self, v):
         if isinstance(v, (tuple, list)) and len(v) == 2 and isinstance(v[0], str):
             if v[0] in self.F:
@@ -553,12 +575,9 @@ class Rig:
         mirror = np.diag([-sx, 1.0, 1.0])                             # canonical thumb is at +x
         self.F[f"grip_{s}"] = frame(apply(F[f"hand_{s}"], g_local), Rh @ np.stack(
             [np.cross(a_local, [0.0, 0.0, 1.0]), a_local, [0.0, 0.0, 1.0]], 1))
-        self.grip_roll = getattr(self, "grip_roll", {})
-        self.grip_roll[s] = 0.0
         if face is not None:                                          # how far a held glass is turned about its handle
             n = face @ self.F[f"grip_{s}"][:3, :3]
             self.grip_roll[s] = math.degrees(math.atan2(n[0], n[2]))
-        self._hand_mirror = getattr(self, "_hand_mirror", {})
         self._hand_mirror[s] = mirror
 
     # ------------------------------------------------------------------------------------------- torso and limbs
@@ -857,14 +876,14 @@ class Rig:
         S, E = self.J[f"shoulder_{s}"], self.J[f"elbow_{s}"]
         u = unit(E - S)
         out = S - self.F["chest"][:3, 3]
-        out = unit(out - u * (out @ u)) * 2.2
-        r = lambda t: 16.3 + 1.6 * t
+        out = unit(out - u * (out @ u)) * SLEEVE_OUT
+        r = lambda t: SLEEVE_R[0] + SLEEVE_R[1] * t
         return sd_capsule(p, S + (E - S) * t0 + out, S + (E - S) * t1 + out, r(t0), r(t1))
 
     def lap_d(self, p):
         """The thighs in their shorts where they are raised into the lap (a crouch, sitting): what a top rests on.
-        None when he stands."""
-        if max(self.pose["hip_L"][0], self.pose["hip_R"][0]) < 30.0:
+        None when neither hip is flexed as far as LAP_HIP_FLEX."""
+        if max(self.pose["hip_L"][0], self.pose["hip_R"][0]) < LAP_HIP_FLEX:
             return None
         return np.minimum(self.shorts_leg_d(p, "L"), self.shorts_leg_d(p, "R"))
 
@@ -1890,6 +1909,8 @@ def named_pose(name, side="R", glass_reach=63.5, handle_radius=5.2, apple_radius
     else:
         raise KeyError(f"no pose named {name!r}")
     p.update(changes)
+    if lens_face is not None and not any(isinstance(h, dict) and "lens" in h for h in (p.get("hand_L"), p.get("hand_R"))):
+        raise ValueError(f"named_pose({name!r}, lens_face=...): no hand in this pose holds a lens out")
     return p
 
 
@@ -1899,7 +1920,7 @@ _RIGS = {}
 
 
 def make_child(collection, outfit="summer", pose="stand", expression="gentle_smile", seed=11, lod=1, look_at=None,
-               lens_to=None, location=(0.0, 0.0, 0.0), rotation=0.0, name="Rafi", hair=True):
+               location=(0.0, 0.0, 0.0), rotation=0.0, name="Rafi", hair=True, lens_to=None):
     """Build Rafi in `collection` and return his root object (an empty on the ground under his pelvis; his own
     forward is -Y, `rotation` turns him about +Z in degrees, positive to his left).
 
@@ -1908,7 +1929,8 @@ def make_child(collection, outfit="summer", pose="stand", expression="gentle_smi
     expression  "wonder", "gentle_smile", "happy_smile", "concentrating", or a dict of DEFAULT_EXPRESSION keys.
     look_at     a world point his eyes aim at (overrides the pose's gaze); his head turns for a wide gaze.
     lens_to     a world point (the camera) that the lens of a glass he holds out is turned to face, so the camera
-                sees into it; place_in_hand() then sets the glass at that turn.
+                sees into it; place_in_hand() then sets the glass at that turn. The pose must hold a lens out (a
+                hand with a `lens` target, as look_glass, crouch_glass, kneel_glass and eye_lens do), or it is a ValueError.
     lod         0 far off, 1 a figure in a spread, 2 a face close-up: meshing steps and hair counts (see LOD).
     seed        everything random (hair, brows, lashes).
 
@@ -1923,9 +1945,11 @@ def make_child(collection, outfit="summer", pose="stand", expression="gentle_smi
     if look_at is not None:
         pose["gaze"] = apply(np.linalg.inv(Mroot), np.asarray(look_at, np.float64))
     if lens_to is not None:
-        for s, _ in SIDES:
-            if pose[f"hand_{s}"] and "lens" in pose[f"hand_{s}"]:
-                pose[f"hand_{s}"] = dict(pose[f"hand_{s}"], lens_face=apply(np.linalg.inv(Mroot), np.asarray(lens_to, np.float64)))
+        lens_hands = [s for s, _ in SIDES if pose[f"hand_{s}"] and "lens" in pose[f"hand_{s}"]]
+        if not lens_hands:
+            raise ValueError("make_child(lens_to=...): no hand in this pose holds a lens out")
+        for s in lens_hands:
+            pose[f"hand_{s}"] = dict(pose[f"hand_{s}"], lens_face=apply(np.linalg.inv(Mroot), np.asarray(lens_to, np.float64)))
     L = LOD[lod]
     rig = Rig(pose, expr)
     root = kit.empty(name, collection, matrix=Mroot)
@@ -1966,8 +1990,8 @@ def frame_matrix(root, key):
 def place_in_hand(root, side, prop, roll=None, face=None):
     """Parent a prop to him so that its own origin and +Y axis sit in the grip of a hand (a handle's middle and its
     direction toward the lens; a ball's centre). roll turns it about that axis in degrees; face = a world point
-    turns it so its +Z (a lens's face) points as near to that point as the grip allows. With neither, the glass
-    takes the turn the pose asked for (lens_face / lens_to), or none."""
+    turns it so its +Z (a lens's face) points as near to that point as the grip allows. Either one overrides the
+    pose; with neither, the glass takes the turn the pose asked for (lens_face / lens_to), or none."""
     G = _RIGS[root.name].F[f"grip_{side}"]
     if roll is None:
         roll = _RIGS[root.name].grip_roll.get(side, 0.0)
