@@ -13,8 +13,9 @@ What is built, all from one seed:
                 petals in the air and on the grass (late_spring), leaves (summer), yellowing leaves and red apples,
                 with leaves and a few windfalls on the grass (autumn).
 
-Levels of detail (`detail`): "far" for a whole tree in a wide shot, "near" for a trunk a few metres off, "bee" for
-the entrance filling the frame; or a tuple (fine step, radius of the fine patch, coarse step) in units. The crown's
+The trunk's level of detail (`detail`): "far" for a whole tree in a wide shot, "near" for a trunk a few metres off,
+"bee" for the entrance filling the frame; or a tuple (fine step, radius of the fine patch, coarse step) in units. It
+sets only the trunk's mesh. The crown's
 sprays are always the light kind (coarse petals, a few stamens): for a shot among the blossom, make_branch builds one
 branch with full-detail sprays and hands back where each open blossom is.
 
