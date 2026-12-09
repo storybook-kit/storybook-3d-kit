@@ -101,12 +101,39 @@ def set_haze(color, density, most=0.85):
     ng.nodes["color"].outputs[0].default_value = color
 
 
+def _emits(tree, seen=None):
+    """Whether a node tree emits light: an Emission node, or a Principled BSDF with emission, in it or in any node
+    group it uses."""
+    seen = set() if seen is None else seen
+    if tree.name in seen:
+        return False
+    seen.add(tree.name)
+    for n in tree.nodes:
+        if n.type == "EMISSION":
+            return True
+        if n.type == "BSDF_PRINCIPLED":
+            s = n.inputs["Emission Strength"]
+            if s.is_linked or s.default_value > 0.0:
+                return True
+        if n.type == "GROUP" and n.node_tree is not None and _emits(n.node_tree, seen):
+            return True
+    return False
+
+
 def add_haze(material):
-    """Make a finished material fade toward the haze colour with distance from the camera. Returns the material."""
+    """Make a finished material fade toward the haze colour with distance from the camera. Returns the material.
+
+    The haze is drawn as emission, and Cycles would otherwise count every hazed triangle as a lamp to sample: a garden
+    full of them then costs far more memory and time for light the haze barely gives. So a material that emitted
+    nothing before is set not to be sampled as a light (emission_sampling "NONE"); its haze still shows to the camera
+    and to bounced rays. A material with its own emission, in its nodes or in a node group it uses, keeps Cycles'
+    default. The check sees the material as it is when hazed, so call add_haze once the material is finished."""
     tree = material.node_tree
     out = next(n for n in tree.nodes if n.type == "OUTPUT_MATERIAL")
     if not out.inputs["Surface"].links or tree.nodes.get("kit.haze.mix"):
         return material
+    if not _emits(tree):
+        material.cycles.emission_sampling = "NONE"
     src = out.inputs["Surface"].links[0].from_socket
     grp = tree.nodes.new("ShaderNodeGroup")
     grp.node_tree = haze_group()

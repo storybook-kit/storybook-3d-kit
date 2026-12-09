@@ -354,8 +354,9 @@ def mat_tree_bark(name, glow=0.0, glow_color="#ff9d30"):
                         "Specular IOR Level": N.math("MULTIPLY", 0.3, N.math("SUBTRACT", 1.0, N.attr("pit", "Fac")))})
     height = N.math("ADD", N.math("MULTIPLY", streak, 0.6), N.math("MULTIPLY", micro, 0.5))
     N.set(p, "Normal", N.bump(height, 0.3, 0.2))
-    N.set(p, "Emission Color", lin(glow_color))
-    N.set(p, "Emission Strength", N.math("MULTIPLY", N.attr("ember", "Fac"), glow))
+    if glow > 0:                                  # no emission at all otherwise, so Cycles need not sample the bark
+        N.set(p, "Emission Color", lin(glow_color))
+        N.set(p, "Emission Strength", N.math("MULTIPLY", N.attr("ember", "Fac"), glow))
     N.output(p)
     return m
 
@@ -591,7 +592,7 @@ def apple(rng, radius=15.0, stalk=9.0):
 
 
 def mat_foliage(name, translucent=0.45, back="#f4a6bf", vary=0.04):
-    """Blossom and leaves of the crown, coloured from 'col'. A vertex whose colour has alpha flora.PETAL_ALPHA (0),
+    """Blossom and leaves of the crown, coloured from 'col'. A vertex whose colour has alpha flora.PETAL_ALPHA,
     as flora.apple_blossom marks its petals, is a petal: its outer face (the back of the flower) takes the deeper pink
     of an apple petal's back, its inner face stays as painted. Everything else has alpha 1 (flora.paint). translucent
     lets light through petals and leaves; vary shifts the value a little per spray."""
