@@ -157,7 +157,7 @@ class Trunk:
         self.fissures = int(fissures)
         hollow = self.hollow
         self.rim = rng.uniform(0, 2 * math.pi, 3)
-        self.cracks = rng.uniform(0, 2 * math.pi, 6)
+        self.cracks = rng.uniform(0, 2 * math.pi, 6)       # unused, but drawn so every later draw keeps its value
         self.burls = []
         while len(self.burls) < 8:
             th, t = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.92) * height
@@ -597,7 +597,7 @@ def mat_foliage(name, translucent=0.45, back="#f4a6bf", vary=0.04):
     lets light through petals and leaves; vary shifts the value a little per spray."""
     m, N = kit.material(name)
     a = N.new("ShaderNodeAttribute", attribute_name="col")
-    petal = N.math("SUBTRACT", 1.0, a.outputs["Alpha"], clamp=True)
+    petal = N.math("COMPARE", a.outputs["Alpha"], flora.PETAL_ALPHA, 0.25)                 # 1 on a petal, else 0
     outer = N.math("MULTIPLY", petal, N.math("SUBTRACT", 1.0, N.new("ShaderNodeNewGeometry").outputs["Backfacing"]))
     col = N.mix(N.math("MULTIPLY", outer, 0.35), a.outputs["Color"], lin(back))
     if vary:
