@@ -119,9 +119,9 @@ class Geo:
     def merge(geos):
         geos = [g for g in geos if g is not None and len(g.verts)]
         off = np.cumsum([0] + [len(g.verts) for g in geos])
-        names = set(geos[0].attrs)
-        for g in geos:
-            names &= set(g.attrs)
+        # sorted: a set of strings iterates in a different order in each process, and a mesh's attribute order is
+        # part of the build
+        names = sorted(set(geos[0].attrs).intersection(*(g.attrs for g in geos)))
         return Geo(np.concatenate([g.verts for g in geos]),
                    np.concatenate([g.quads + o for g, o in zip(geos, off)]),
                    np.concatenate([g.tris + o for g, o in zip(geos, off)]),
@@ -295,7 +295,8 @@ def sd_ellipsoid(p, r):
     r = np.asarray(r, np.float32)
     k0 = np.linalg.norm(p / r, axis=-1)
     k1 = np.linalg.norm(p / (r * r), axis=-1)
-    return k0 * (k0 - 1.0) / np.maximum(k1, 1e-6)
+    # at the very centre the estimate is 0/0: the distance there is the smallest radius, inside
+    return np.where(k0 < 1e-4, -r.min(), k0 * (k0 - 1.0) / np.maximum(k1, 1e-6))
 
 
 def sd_sphere(p, c, r):
@@ -825,8 +826,8 @@ def sky_world(sun_elevation=40.0, sun_rotation=0.0, strength=1.0, disc=False, ai
                 air_density=air, aerosol_density=aerosol, ozone_density=ozone)
     col = sky.outputs[0]
     if tint is not None:
-        col = N.new("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY",
-                    inputs={"Factor_Float": 1.0, "A_Color": col, "B_Color": tint}).outputs["Result_Color"]
+        col = N.out(N.new("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY",
+                          inputs={"Factor_Float": 1.0, "A_Color": col, "B_Color": tint}), "Result_Color")
     bg = N.new("ShaderNodeBackground", inputs={"Color": col, "Strength": strength})
     o = N.new("ShaderNodeOutputWorld")
     N.set(o, "Surface", bg.outputs[0])

@@ -14,7 +14,9 @@ What is built, all from one seed:
                 with leaves and a few windfalls on the grass (autumn).
 
 Levels of detail (`detail`): "far" for a whole tree in a wide shot, "near" for a trunk a few metres off, "bee" for
-the entrance filling the frame; or a tuple (fine step, radius of the fine patch, coarse step) in units.
+the entrance filling the frame; or a tuple (fine step, radius of the fine patch, coarse step) in units. The crown's
+sprays are always the light kind (coarse petals, a few stamens): for a shot among the blossom, make_branch builds one
+branch with full-detail sprays and hands back where each open blossom is.
 
 Objects a shot may need, by name (all children of the root empty '<name>'):
   '<name>.trunk'      the trunk mesh
@@ -321,10 +323,11 @@ def limb_geo(path, radii, seed, sides=20, ridge=1.0):
     return geo
 
 
-def skeleton(rng, top, trunk_radius, height, spread, fill=1.0):
+def skeleton(rng, top, trunk_radius, height, spread, fill=1.0, openness=0.72):
     """Grow the limbs inside a crown envelope (a flattened dome over the fork at `top`), then fill the crown: seeded
-    targets spread evenly through its outer shell each get a twig from the nearest branch, so the crown is full and
-    round however the limbs fell. Returns (branches, spur points, spur directions, envelope centre, envelope radii);
+    targets in its outer shell each get a twig from the nearest branch. The targets gather round the ends of the
+    boughs and are thin between them, so the crown is a round whole made of separate masses with
+    sky and branches showing between; openness 0 fills it evenly, 1 leaves only the masses. Returns (branches, spur points, spur directions, envelope centre, envelope radii);
     a branch is a dict(path (n, 3), radii (n,), level 0..3)."""
     crown = height - top[2]
     centre = np.array([top[0], top[1], top[2] + 0.46 * crown])
@@ -387,6 +390,14 @@ def skeleton(rng, top, trunk_radius, height, spread, fill=1.0):
     cand = centre + cand * radii * rng.uniform(0.6, 1.0, len(cand))[:, None] ** 0.6
     floor = top[2] + 0.09 * crown                                 # the crown's underside: light reaches the trunk under it
     cand = cand[cand[:, 2] > floor]
+    hubs = np.zeros((0, 3))                                       # the ends of the boughs, kept apart from one another
+    for b in out:
+        e = b["path"][-1]
+        if b["level"] <= 1 and e[2] > floor and (not len(hubs) or np.min(np.linalg.norm(hubs - e, axis=1)) > 0.27 * spread):
+            hubs = np.concatenate([hubs, e[None]])
+    reach = rng.uniform(0.14, 0.2, len(hubs)) * spread
+    massed = (np.linalg.norm(cand[:, None, :] - hubs[None], axis=2) < reach[None]).any(1)
+    cand = cand[massed | (rng.random(len(cand)) > openness)]
     sep, want = 0.043 * spread, int(1000 * fill)
     targets = np.zeros((0, 3))
     for c in cand:
@@ -421,8 +432,9 @@ def skeleton(rng, top, trunk_radius, height, spread, fill=1.0):
                 pts.append(path[j])
                 dirs.append(unit(unit(path[j] - centre) + np.array([0, 0, 0.5]) + rng.normal(size=3) * 0.3))
     pts, dirs = np.array(pts), np.array(dirs)
-    high = pts[:, 2] > floor
-    return out, pts[high], dirs[high], centre, radii
+    massed = (np.linalg.norm(pts[:, None, :] - hubs[None], axis=2) < reach[None] * 1.15).any(1)
+    keep = (pts[:, 2] > floor) & (massed | (rng.random(len(pts)) > openness))
+    return out, pts[keep], dirs[keep], centre, radii
 
 
 # ------------------------------------------------------------------------------------------------- sprays, apples, petals
@@ -547,7 +559,7 @@ def make_branch(collection=None, location=(0, 0, 0), toward=(1.0, 0.0, 0.15), se
 
 def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", seed=3, height=2000.0, spread=2700.0,
               trunk_radius=150.0, trunk_height=620.0, entrance_height=430.0, entrance_azimuth=-60.0,
-              entrance_radius=9.0, hollow=(15.5, 19.5), detail="far", glow=0.0, canopy=1.0, blossom=None, leaf=None,
+              entrance_radius=9.0, hollow=(15.5, 19.5), detail="far", glow=0.0, canopy=1.0, openness=0.72, blossom=None, leaf=None,
               apples=None, petal_fall=None, wind=(1.0, -0.3), ground_z=0.0, name="apple tree"):
     """Build the old apple tree and return a Tree handle.
 
@@ -559,7 +571,9 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
       trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); hollow: the half width and half height
       of the collar round it.
     detail: "far", "near", "bee", or (fine step, fine radius, coarse step). glow: 0 for a dark hollow, about 1 for
-      a warm amber glow from inside. canopy: share of the sprays to keep (1 is the full crown).
+      a warm amber glow from inside. canopy: share of the sprays to keep (1 is the full crown). openness: how far the
+      crown breaks into separate masses of blossom or leaf with sky and branches between (0 an even dome, 1 only
+      the masses).
     wind: direction the falling petals drift; ground_z: the height loose petals settle at (the top of the grass).
     Everything random comes from `seed`.
 
@@ -597,7 +611,8 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     # ---- limbs and twigs
     cx, cy = tk.centre(trunk_height)
     top = np.array([float(cx), float(cy), trunk_height])
-    branches, pts, dirs, centre, radii = skeleton(rs(2), top, float(tk.base_radius(trunk_height - 1.0)), height, spread)
+    branches, pts, dirs, centre, radii = skeleton(rs(2), top, float(tk.base_radius(trunk_height - 1.0)), height, spread,
+                                                  openness=openness)
     thick = [limb_geo(b["path"], b["radii"], seed * 131 + i, sides=22 if b["level"] == 0 else 12)
              for i, b in enumerate(branches) if b["level"] < 2]
     objects.append(Geo.merge(thick).to_object(f"{name}.limbs", coll, root, bark))
@@ -616,13 +631,10 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     foliage = kit.mat_attr_soft(f"{name}.foliage", rough=0.5, translucent=0.45, vary=0.10, spec=0.3, sheen=0.2)
     if mix["blossom"] > 0 or mix["leaf"] > 0:
         variants = 6
-        light = not (fine is not None and fine < 0.4)                                # full blossoms only at bee scale
-        srcs = [kit.hide_source(spray(rs(4, i), mix, light=light).to_object(f"{name}.spray.{i}", coll, root, foliage))
+        # the crown is seen whole or out of focus overhead: light sprays (make_branch gives full ones for a close shot)
+        srcs = [kit.hide_source(spray(rs(4, i), mix, light=True).to_object(f"{name}.spray.{i}", coll, root, foliage))
                 for i in range(variants)]
         sp, sd = pts, dirs
-        if mix["blossom"] >= 0.4:                                                    # in blossom every spur carries two sprays
-            sp = np.concatenate([pts, pts + r.normal(size=(n, 3)) * 25.0])
-            sd = np.concatenate([dirs, unit(dirs + r.normal(size=(n, 3)) * 0.7)])
         which = r.integers(0, variants, len(sp))
         eul = flora.eulers_for(sd, r.uniform(0, 2 * math.pi, len(sp)))
         scl = r.uniform(0.9, 1.3, len(sp))

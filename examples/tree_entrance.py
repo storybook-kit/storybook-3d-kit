@@ -64,7 +64,7 @@ def build(params):
         from storybook3d.cast import bee
         p, nrm = tree.on_bark(g("bee_a", -4.0), g("bee_b", -14.0))             # on the lip under the hole, where guards stand
         root = bee.make_clover(bpy.context.scene.collection, pose=dict(leg_tuck=0.0, wing_raise=18.0, wing_sweep=62.0),
-                               fuzz_density=g("fuzz_density", 3500.0), name="Clover")
+                               fuzz_density=g("fuzz_density", 2500.0), name="Clover")
         up = kit.unit(np.array([-0.45, 0.0, 1.0]) @ np.stack([ex, ey, ez]))          # heading up the trunk, toward the hole
         fwd = kit.unit(up - nrm * (up @ nrm))
         R = np.stack([np.cross(-fwd, nrm), -fwd, nrm], 1)                           # her axes: left +X, forward -Y, up +Z

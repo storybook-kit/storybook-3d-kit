@@ -58,7 +58,7 @@ class Layout:
     bed: tuple = (1250.0, 520.0, 1000.0, 450.0, -8.0)        # centre x, y, half length, half width, turn in degrees
     bean_row: tuple = ((900.0, 4650.0), (3000.0, 4400.0))    # its two ends
     birdbath: tuple = (-700.0, 2100.0)
-    house: tuple = (8900.0, 13000.0)
+    house: tuple = (9800.0, 13000.0)
     house_yaw: float = 14.0
 
 
@@ -303,7 +303,7 @@ def plant_lawn_flowers(P, L, V, M, season, seed, density, free, lawn_w, lod_dist
 
 
 def make_garden(season="spring", seed=1, view=None, layout=None, heroes=(), clear=(), collection=None, near=500.0,
-                lod_distances=(2200.0, 5000.0), flower_lod_distances=(700.0, 3200.0), density=1.0, tree=None, include=None,
+                lod_distances=(2200.0, 5000.0), flower_lod_distances=(700.0, 4500.0), density=1.0, tree=None, include=None,
                 name="garden"):
     """Build the garden and return a namespace: root, regions, tree (the apple_tree handle), house, heroes, objects,
     instances (how many were placed), layout, materials.
