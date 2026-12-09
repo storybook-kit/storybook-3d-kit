@@ -24,7 +24,7 @@ def build(params):
     g = params.get
     global _b
     light.outdoor(g("time", "midday"), sun_azimuth=g("sun_azimuth", 230.0), sun_elevation=g("sun_elevation", 52.0),
-                  cloud_band=(3.0, 50.0), cloud_seed=g("cloud_seed", 3), exposure=g("exposure", 0.0))
+                  cloud_band=(3.0, 50.0), cloud_seed=g("cloud_seed", 3), exposure=g("exposure", None))
     kit.cycles_quality(diffuse=3, glossy=3, transmission=6, transparent=16, clamp_indirect=5.0)
     _b = apple_tree.make_branch(location=(-170.0, 0.0, 1000.0), toward=(1.0, 0.1, 0.12), season=g("season", "spring"),
                                 seed=g("seed", 5), length=g("length", 340.0), sprays=int(g("sprays", 5)))

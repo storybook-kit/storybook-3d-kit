@@ -37,7 +37,7 @@ def build(params):
     tan = 18.0 / lens
     target = eye + f * 100.0
     light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", math.degrees(heading) + 150.0),
-                  sun_elevation=g("sun_elevation", 36.0), cloud_band=(2.0, 20.0), exposure=g("exposure", 0.0))
+                  sun_elevation=g("sun_elevation", 36.0), cloud_band=(2.0, 20.0), exposure=g("exposure", None))
     kit.cycles_quality(diffuse=3, glossy=3, transmission=6, transparent=16, clamp_indirect=5.0)
     view = garden.View(eye, target, lens=lens, aspect=params["width"] / params["height"])
     at = lambda ahead, side: tuple((eye + f * ahead + r * side)[:2])

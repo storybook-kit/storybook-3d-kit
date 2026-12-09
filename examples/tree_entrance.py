@@ -21,7 +21,7 @@ from storybook3d import light
 from storybook3d.sets import garden
 
 SIZE = (3200, 1600)
-SAMPLES = 64
+SAMPLES = 48
 WORDS = None
 SPREAD = False
 _keys = {}
@@ -36,8 +36,12 @@ def build(params):
     az = math.degrees(math.atan2(faces[1], faces[0]))                              # the side of the trunk the entrance is on
     # the sun stands off to one side of the entrance's facing (negative: its right), low enough to rake the bark
     bearing = (90.0 - az) % 360.0
+    warm = g("sun_warmth", 0.65)                                                    # 1 keeps the preset's golden sun; less lets the bark's
+    sun = tuple(1.0 + (c - 1.0) * warm for c in light.PRESETS[time]["sun_color"])   # own greys and greens show
     light.outdoor(time, sun_azimuth=g("sun_azimuth", bearing + g("sun_side", -36.0)), sun_elevation=g("sun_elevation", None),
-                  cloud_band=(3.0, 30.0), exposure=g("exposure", 0.0))
+                  cloud_band=(3.0, 30.0), exposure=g("exposure", None), sun_color=sun,
+                  # what lights the bark from below is the shaded earth at the tree's foot, not a green lawn
+                  ground=g("ground", "#6a6455"))
     kit.cycles_quality(diffuse=3, glossy=3, transmission=6, transparent=12, clamp_indirect=5.0)
 
     # the camera's place is known before the tree is built: beside the entrance's outward axis, a hand's width away
@@ -50,7 +54,8 @@ def build(params):
     view = garden.View(eye, target, lens=lens, aspect=params["width"] / params["height"])
     gd = garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=L,
                             density=g("density", 1.0), near=0.0,
-                            tree=dict(detail=(g("fine", 0.2), g("fine_radius", 40.0), 5.0), glow=g("glow", 0.0),
+                            tree=dict(detail=(g("fine", 0.2), g("fine_radius", 50.0), 5.0), detail_centre=(g("fine_right", 16.0), 0.0),
+                                      glow=g("glow", 0.0),
                                       canopy=g("canopy", 1.0)))
     tree = gd.tree
     E = tree.entrance_matrix
@@ -62,7 +67,7 @@ def build(params):
     _keys.clear()
     if g("bee", 1):
         from storybook3d.cast import bee
-        p, nrm = tree.on_bark(g("bee_a", -4.0), g("bee_b", -14.0))             # on the lip under the hole, where guards stand
+        p, nrm = tree.on_bark(g("bee_a", -3.0), g("bee_b", -11.5))             # on the lip under the hole, where guards stand
         root = bee.make_clover(bpy.context.scene.collection, pose=dict(leg_tuck=0.0, wing_raise=18.0, wing_sweep=62.0),
                                fuzz_density=g("fuzz_density", 2500.0), name="Clover")
         up = kit.unit(np.array([-0.45, 0.0, 1.0]) @ np.stack([ex, ey, ez]))          # heading up the trunk, toward the hole

@@ -37,7 +37,7 @@ def build(params):
     target = eye + f * 100.0 + np.array([0.0, 0.0, g("tilt", 0.5)])
     light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", math.degrees(heading) + 108.0),
                   sun_elevation=g("sun_elevation", 46.0), cloud_band=(1.5, 8.5), cloud_seed=g("cloud_seed", 1),
-                  exposure=g("exposure", 0.0))
+                  exposure=g("exposure", None))
     kit.cycles_quality(diffuse=3, glossy=3, transmission=6, transparent=16, clamp_indirect=5.0)
     view = garden.View(eye, target, lens=lens, aspect=params["width"] / params["height"], shift_y=shift)
     at = lambda ahead, side: tuple((eye + f * ahead + r * side)[:2])                # a ground point by distance ahead and to the right
