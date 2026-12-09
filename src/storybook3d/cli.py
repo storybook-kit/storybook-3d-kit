@@ -3,7 +3,8 @@
     storybook3d render <shot.py> --out <page.png> [--width W --height H] [--scale 0.25] [--crop x,y,w,h]
         [--samples N] [--adaptive-threshold T] [--threads 8] [--seed 0] [--no-denoise] [--set key=value ...]
     storybook3d verify <page.json> [--out <other.png>]
-    storybook3d repeat <shot.py> [--runs 5] [--scale 0.25] [--samples 8] [--set key=value ...] [--out-dir <dir>]
+    storybook3d repeat <shot.py> [--runs 5] [--scale 0.25] [--samples 8] [--threads 8] [--seed 0]
+        [--set key=value ...] [--out-dir <dir>]
 
 render builds the shot in an empty Blender scene, hashes the build deeply (storybook3d.scenehash: topology order,
 attributes, node trees, lights), renders it with Cycles on the CPU, re-encodes the image without metadata
@@ -18,7 +19,8 @@ cannot run (for example when the source files no longer hash to the record's sou
 repeat renders a shot several times, each in a new process, small, fast and without the denoiser, and compares the
 images. A scene can render two different pictures from one build in different processes while every render inside
 one process agrees (light linking did this on one page), and a single verify can pass by luck. It prints how many
-runs gave each image and exits 0 when all are identical, 1 when they differ, 2 when a run fails.
+runs gave each result (image and build) and where the runs are kept, and exits 0 when all agree, 1 when they differ,
+2 when a run fails or fewer than 2 runs are asked for.
 
 A shot module defines build(params) and may define:
   SIZE = (3200, 1600)        canvas size in pixels (--width/--height override)
@@ -276,22 +278,31 @@ def repeat(a):
     seen = {}                                                       # (png, build) -> the runs that gave it
     for i in range(1, a.runs + 1):
         out = out_dir / f"run{i}.png"
+        record = Path(str(out.with_suffix("")) + ".json")
+        for old in (out, record):                                   # a reused folder must not answer for this run
+            old.unlink(missing_ok=True)
         cmd = [sys.executable, "-m", "storybook3d.cli", "render", a.shot, "--out", str(out), "--scale", str(a.scale),
                "--samples", str(a.samples), "--threads", str(a.threads), "--seed", str(a.seed), "--no-denoise"]
         for kv in a.set:
             cmd += ["--set", kv]
-        if subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode != 0:
-            print(f"run {i} failed", file=sys.stderr)
+        code = subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode
+        if code != 0:
+            print(f"run {i} failed: storybook3d render exited {code}; its output is above (runs in {out_dir})",
+                  file=sys.stderr)
             return 2
-        rec = json.loads(Path(str(out.with_suffix("")) + ".json").read_text())
-        seen.setdefault((rec["png_sha256"], rec["build_sha256"]), []).append(i)
+        try:
+            rec = json.loads(record.read_text())
+            seen.setdefault((rec["png_sha256"], rec["build_sha256"]), []).append(i)
+        except (OSError, ValueError, KeyError) as e:
+            print(f"run {i} failed: its record {record} is missing or incomplete ({e!r})", file=sys.stderr)
+            return 2
     if len(seen) == 1:
         (png, build), = seen
-        print(f"IDENTICAL: {a.runs} of {a.runs} runs gave {png[:16]} (build {build[:16]})")
+        print(f"IDENTICAL: {a.runs} of {a.runs} runs gave {png[:16]} (build {build[:16]}); runs in {out_dir}")
         return 0
-    print(f"DIFFERENT: {len(seen)} images from {a.runs} runs in {out_dir}")
+    print(f"DIFFERENT: {len(seen)} different results from {a.runs} runs; runs in {out_dir}")
     for (png, build), runs in seen.items():
-        print(f"  {png[:16]} (build {build[:16]}): runs {', '.join(map(str, runs))}")
+        print(f"  image {png[:16]}, build {build[:16]}: runs {', '.join(map(str, runs))}")
     return 1
 
 
@@ -316,7 +327,7 @@ def main(argv=None):
     v.add_argument("--out", help="where to write the second image (default: a temporary folder)")
     p = sub.add_parser("repeat", help="render a shot in several new processes and check the images agree")
     p.add_argument("shot")
-    p.add_argument("--runs", type=int, default=5)
+    p.add_argument("--runs", type=int, default=5, help="at least 2")
     p.add_argument("--scale", type=float, default=0.25)
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--threads", type=int, default=8)
@@ -324,6 +335,8 @@ def main(argv=None):
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder)")
     a = ap.parse_args(argv)
+    if a.cmd == "repeat" and a.runs < 2:
+        ap.error("repeat needs --runs of at least 2")
     return {"render": render, "verify": verify, "repeat": repeat}[a.cmd](a)
 
 
