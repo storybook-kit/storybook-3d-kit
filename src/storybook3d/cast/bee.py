@@ -125,7 +125,8 @@ DEFAULT_POSE = dict(
     wax=0.0,           # 0 .. 1 pale wax flakes under the abdomen
 )
 DEFAULT_EXPRESSION = dict(
-    eye_open=0.92,     # upper lid: the share of the eye's height left showing, 0 closed .. 1 wide (no lid from 0.97)
+    eye_open=0.92,     # upper lid: the share of the eye's height that shows to someone looking at the face,
+                       # 0 closed .. 1 wide (no lid from 0.97)
     eye_size=1.0,      # scales both eyes
     smile=0.6,         # -1 a worried arc .. 0 flat .. 1 big curve
     smirk=0.0,         # -1 .. 1 lifts her left mouth corner and lowers the right
@@ -559,7 +560,10 @@ def _lid_threshold(eye_open, r, up, look_from_above=10.0):
     """The upper lid's cap threshold for an eye whose height shows `eye_open` of itself to someone looking at the
     face. The eye bulges and faces a little downward and the lid rides on the bulge, so a level look at the face
     meets the eye's own axis from about ten degrees above, and a lid cut at a plain fraction of the eye's height
-    looks about a third lower than its number: this solves for the edge that looks right."""
+    looks about a third lower than its number: this solves for the edge that looks right. The lid is a shell at 1.05
+    times the eye's radii, so its edge is searched on that shell while the lower rim is the eye's own: at 0 the lid's
+    edge lands on the picture where the lower rim is. eye_open is clamped to 0..1."""
+    eye_open = min(1.0, max(0.0, float(eye_open)))
     th = math.radians(look_from_above)
     ry, rz = float(r[1]), float(r[2])
 
@@ -1270,8 +1274,7 @@ def _rigid(objects):
     """Tell Cycles these objects never change shape: under motion blur (a waggle) a bee only moves as a whole, so
     there is nothing to sample inside her meshes and fuzz."""
     for ob in objects:
-        if hasattr(ob, "cycles"):
-            ob.cycles.use_deform_motion = False
+        ob.cycles.use_deform_motion = False                                         # every object type carries it
 
 
 def _key_waggle(root, M, body, degrees):
