@@ -1,0 +1,34 @@
+[project]
+name = "storybook-3d"
+version = "0.1.0"
+description = "Deterministic 3D-looking storybook art from code: characters, scenes and lighting rendered without image models."
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = "==3.13.*"
+dependencies = [
+    "bpy==5.3.0",
+    "numpy==2.5.5",
+    "pillow==13.0.0",
+]
+
+[project.urls]
+Source = "https://github.com/storybook-kit/storybook-3d-kit"
+
+[project.scripts]
+storybook3d = "storybook3d.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[dependency-groups]
+# Only the toolchain comparison (comparison/mitsuba, tools/mitsuba_render.py) needs these; the kit does not.
+comparison = ["mitsuba==3.9.1"]
+
+[tool.uv]
+package = true
+default-groups = ["comparison"]
+
+[tool.uv.build-backend]
+module-name = "storybook3d"

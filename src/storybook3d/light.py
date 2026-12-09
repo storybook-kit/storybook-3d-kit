@@ -1,0 +1,220 @@
+"""Outdoor light by time of day: a painted sky with a sun glow, haze and clouds, a sun lamp, a soft fill, and haze
+over distance.
+
+    rig = light.outdoor("late_morning", sun_azimuth=235.0)
+
+Presets: "early_morning", "late_morning", "midday", "sunset", "autumn_afternoon" (PRESETS; every value can be
+overridden by keyword). Each call makes:
+  the world   a gradient from the horizon colour to the zenith, a warm glow round the sun, a haze band at the
+              horizon, and clouds from shader noise (deterministic: fixed seed offset, no time). The camera sees it
+              as painted; everything else is lit by it at `sky_light` times that strength.
+  '<name>.sun'    a sun lamp with the preset's colour, strength and softness (angle), in the direction given by
+                  sun_azimuth (a compass bearing in degrees: 0 is +Y, 90 is +X, 180 is -Y) and the elevation.
+  '<name>.fill'   a faint shadowless sun from the opposite side at the sky's colour, lifting the shadow side.
+  lift(objects, toward)   a shadowless lamp linked to a few objects, to lift a trunk that sits in its crown's shade.
+  haze        distance haze for the materials that ask for it: add_haze(material) mixes a material toward the
+              horizon colour with distance from the camera (camera rays only), so far hedges and the house sit back.
+
+Clouds and the words band: `cloud_band` = (lowest, highest) elevation in degrees where clouds may appear. A spread
+keeps its words band calm by setting the highest elevation below the band (frame.ray gives the elevation of a pixel).
+"""
+import math
+from types import SimpleNamespace
+
+import bpy
+import numpy as np
+
+from . import core as kit
+from .core import Nodes, lin
+
+PRESETS = {
+    "early_morning": dict(
+        elevation=14.0, sun_color=(1.0, 0.78, 0.55), sun_strength=4.0, sun_angle=5.0,
+        sky=[(0.0, "#f8e3cb"), (0.22, "#c9dcf0"), (0.55, "#8fb8ea"), (1.0, "#5b8fd8")],
+        glow="#ffd9a4", glow_amount=0.55, sky_light=0.9, fill_color=(0.72, 0.80, 1.0), fill=0.10,
+        haze="#f1e5d8", haze_density=3.0e-5, clouds=0.30, cloud_lit="#fff3e2", cloud_shade="#c4c0d3"),
+    "late_morning": dict(
+        elevation=44.0, sun_color=(1.0, 0.93, 0.80), sun_strength=3.9, sun_angle=3.0,
+        sky=[(0.0, "#d9e9f7"), (0.25, "#a5c9f1"), (0.6, "#6ea5ea"), (1.0, "#3f7fd9")],
+        glow="#fff3da", glow_amount=0.25, sky_light=0.85, fill_color=(0.80, 0.88, 1.0), fill=0.08,
+        haze="#dfe9f4", haze_density=1.6e-5, clouds=0.35, cloud_lit="#ffffff", cloud_shade="#c6d1e3"),
+    "midday": dict(
+        elevation=68.0, sun_color=(1.0, 0.97, 0.90), sun_strength=4.2, sun_angle=2.5,
+        sky=[(0.0, "#d2e5f8"), (0.25, "#98c1f2"), (0.6, "#5f9cec"), (1.0, "#2f72d6")],
+        glow="#ffffff", glow_amount=0.15, sky_light=0.9, fill_color=(0.82, 0.90, 1.0), fill=0.12,
+        haze="#dbe7f5", haze_density=1.2e-5, clouds=0.40, cloud_lit="#ffffff", cloud_shade="#c9d4e6"),
+    "sunset": dict(
+        elevation=5.0, sun_color=(1.0, 0.52, 0.26), sun_strength=3.8, sun_angle=9.0,
+        sky=[(0.0, "#ffd08a"), (0.16, "#f4a983"), (0.42, "#c391b3"), (0.72, "#7679bd"), (1.0, "#44589f")],
+        glow="#ffb45c", glow_amount=0.9, sky_light=1.1, fill_color=(0.55, 0.60, 0.95), fill=0.14,
+        haze="#f1bd92", haze_density=2.5e-5, clouds=0.45, cloud_lit="#ffd2a2", cloud_shade="#8e7fb2"),
+    "autumn_afternoon": dict(
+        elevation=24.0, sun_color=(1.0, 0.80, 0.52), sun_strength=3.8, sun_angle=4.0,
+        sky=[(0.0, "#f4e5c8"), (0.22, "#cfdcea"), (0.58, "#8eb4e0"), (1.0, "#4f86cf")],
+        glow="#ffe2aa", glow_amount=0.5, sky_light=0.9, fill_color=(0.78, 0.84, 1.0), fill=0.08,
+        haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9"),
+}
+HAZE_GROUP = "kit.haze"
+
+
+def to_sun(azimuth, elevation):
+    """Unit vector toward the sun for a compass bearing (0 is +Y, 90 is +X) and an elevation, both in degrees."""
+    a, e = math.radians(azimuth), math.radians(elevation)
+    return np.array([math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)])
+
+
+# ------------------------------------------------------------------------------------------------- haze over distance
+
+
+def haze_group():
+    """The shared node group every hazed material reads: outputs Fac (how much haze at this distance, camera rays
+    only) and Color. It does nothing until outdoor() sets its density."""
+    ng = bpy.data.node_groups.get(HAZE_GROUP)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(HAZE_GROUP, "ShaderNodeTree")
+    ng.interface.new_socket(name="Fac", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    ng.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+    N = Nodes(ng)
+    out = N.new("NodeGroupOutput")
+    dens = N.new("ShaderNodeValue", name="density", label="density")
+    dens.outputs[0].default_value = 0.0
+    most = N.new("ShaderNodeValue", name="most", label="most")
+    most.outputs[0].default_value = 0.85
+    col = N.new("ShaderNodeRGB", name="color", label="color")
+    dist = N.new("ShaderNodeCameraData").outputs["View Distance"]
+    fac = N.math("SUBTRACT", 1.0, N.math("EXPONENT", N.math("MULTIPLY", N.math("MULTIPLY", dist, dens.outputs[0]), -1.0)))
+    fac = N.math("MULTIPLY", N.math("MINIMUM", fac, most.outputs[0]), N.new("ShaderNodeLightPath").outputs["Is Camera Ray"])
+    ng.links.new(fac, out.inputs["Fac"])
+    ng.links.new(col.outputs[0], out.inputs["Color"])
+    return ng
+
+
+def set_haze(color, density, most=0.85):
+    """color: linear RGBA as the camera should see fully hazed distance; density per unit of distance."""
+    ng = haze_group()
+    ng.nodes["density"].outputs[0].default_value = density
+    ng.nodes["most"].outputs[0].default_value = most
+    ng.nodes["color"].outputs[0].default_value = color
+
+
+def add_haze(material):
+    """Make a finished material fade toward the haze colour with distance from the camera. Returns the material."""
+    tree = material.node_tree
+    out = next(n for n in tree.nodes if n.type == "OUTPUT_MATERIAL")
+    if not out.inputs["Surface"].links or tree.nodes.get("kit.haze.mix"):
+        return material
+    src = out.inputs["Surface"].links[0].from_socket
+    grp = tree.nodes.new("ShaderNodeGroup")
+    grp.node_tree = haze_group()
+    em = tree.nodes.new("ShaderNodeEmission")
+    tree.links.new(grp.outputs["Color"], em.inputs["Color"])
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.name = "kit.haze.mix"
+    tree.links.new(grp.outputs["Fac"], mix.inputs[0])
+    tree.links.new(src, mix.inputs[1])
+    tree.links.new(em.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], out.inputs["Surface"])
+    return material
+
+
+def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", collection=None):
+    """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): a broad
+    sun lamp without shadows that lights only `objects` (a list of objects, or a collection such as a tree's
+    '<name>.wood'). toward: the direction from the objects to the lamp; strength is in the sun lamp's units.
+    Returns the lamp."""
+    coll = objects if isinstance(objects, bpy.types.Collection) else kit.receivers_collection(f"{name}.receivers", objects)
+    ob = kit.sun_light(name, toward, strength, color, 40.0, collection, receivers=coll)
+    ob.data.use_shadow = False
+    ob.data.specular_factor = 0.0
+    return ob
+
+
+# ------------------------------------------------------------------------------------------------- the sky
+
+
+def sky(stops, sun_dir, glow, glow_amount, ground, horizon_haze, clouds, cloud_lit, cloud_shade, cloud_band,
+        cloud_seed, cloud_scale, view, light):
+    """The painted sky as the scene's world. See outdoor() for the parameters."""
+    w = bpy.data.worlds.new("sky")
+    N = Nodes(w.node_tree)
+    d = N.new("ShaderNodeVectorMath", operation="NORMALIZE",
+              inputs={0: N.new("ShaderNodeTexCoord").outputs["Generated"]}).outputs[0]
+    sep = N.new("ShaderNodeSeparateXYZ", inputs={0: d})
+    z = sep.outputs["Z"]
+    up = N.math("MAXIMUM", z, 0.0)
+    col = N.ramp(N.math("POWER", up, 0.5), [(p, lin(c)) for p, c in stops], "EASE")
+    # haze band hugging the horizon, and the ground below it
+    col = N.mix(N.math("MULTIPLY", N.math("EXPONENT", N.math("MULTIPLY", up, -14.0)), 0.55), col, lin(horizon_haze))
+    # glow round the sun: a broad warm wash and a tighter halo
+    sd = tuple(float(v) for v in sun_dir)
+    c = N.math("MAXIMUM", N.new("ShaderNodeVectorMath", operation="DOT_PRODUCT", inputs={0: d, 1: sd}).outputs["Value"], 0.0)
+    g = N.math("ADD", N.math("MULTIPLY", N.math("POWER", c, 6.0), 0.5), N.math("MULTIPLY", N.math("POWER", c, 60.0), 0.9))
+    col = N.mix(N.math("MULTIPLY", g, glow_amount, clamp=True), col, lin(glow))
+    if clouds > 0:
+        # clouds on a flat layer overhead: project the view direction onto it, so they shrink toward the horizon
+        inv = N.math("DIVIDE", 1.0, N.math("ADD", up, 0.10))
+        uv = N.new("ShaderNodeCombineXYZ", inputs={0: N.math("MULTIPLY", sep.outputs["X"], inv),
+                                                    1: N.math("MULTIPLY", sep.outputs["Y"], inv),
+                                                    2: 3.7 + 11.3 * cloud_seed})
+        s = 0.55 * cloud_scale
+        body = N.noise(s, 5.0, 0.55, vector=uv.outputs[0])
+        off = N.new("ShaderNodeVectorMath", operation="ADD",
+                    inputs={0: uv.outputs[0], 1: (sd[0] * 0.35, sd[1] * 0.35, 0.0)}).outputs[0]
+        toward = N.noise(s, 5.0, 0.55, vector=off)
+        broad = N.noise(s * 0.3, 1.0, 0.5, vector=uv.outputs[0])
+        dens = N.math("ADD", body, N.math("MULTIPLY", N.math("SUBTRACT", broad, 0.5), 0.5))
+        th = 0.66 - 0.22 * clouds
+        alpha = N.smooth(dens, th, th + 0.13)
+        lo, hi = (math.sin(math.radians(v)) for v in cloud_band)
+        band = N.math("MULTIPLY", N.smooth(z, lo, lo + 0.035), N.math("SUBTRACT", 1.0, N.smooth(z, hi - 0.05, hi)))
+        alpha = N.math("MULTIPLY", alpha, band)
+        lit = N.smooth(N.math("SUBTRACT", body, toward), -0.10, 0.12)
+        cc = N.mix(lit, lin(cloud_shade), lin(cloud_lit))
+        cc = N.mix(N.math("MULTIPLY", N.math("EXPONENT", N.math("MULTIPLY", up, -9.0)), 0.6), cc, lin(horizon_haze))
+        col = N.mix(N.math("MULTIPLY", alpha, 0.92), col, cc)
+    col = N.mix(N.math("SUBTRACT", 1.0, N.smooth(z, -0.06, 0.0)), col, lin(ground))
+    seen = N.new("ShaderNodeBackground", inputs={"Color": col, "Strength": view})
+    lit_bg = N.new("ShaderNodeBackground", inputs={"Color": col, "Strength": view * light})
+    cam = N.new("ShaderNodeLightPath").outputs["Is Camera Ray"]
+    mix = N.new("ShaderNodeMixShader", inputs={0: cam, 1: lit_bg.outputs[0], 2: seen.outputs[0]})
+    o = N.new("ShaderNodeOutputWorld")
+    N.set(o, "Surface", mix.outputs[0])
+    bpy.context.scene.world = w
+    return w
+
+
+def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, strength=1.0, cloud_band=(3.0, 40.0),
+            cloud_seed=0, cloud_scale=1.0, ground="#56683c", exposure=0.0, look=True, collection=None,
+            name="outdoor", **overrides):
+    """Set up outdoor light for a time of day and return a namespace (sun, fill, world, to_sun, values).
+
+    preset: a key of PRESETS. sun_azimuth: compass bearing of the sun in degrees (0 is +Y, 90 is +X, 180 is -Y, 270
+    is -X); sun_elevation overrides the preset's. strength scales the sun, the fill and the sky's light together.
+    cloud_band: lowest and highest elevation (degrees) where clouds may show; cloud_seed picks another sky of clouds;
+    cloud_scale sizes them. ground: the colour below the horizon (it lights undersides). exposure, look: the view
+    transform is set to Khronos PBR Neutral at this exposure unless look=False.
+    overrides: any preset value: elevation, sun_color, sun_strength, sun_angle (softness, degrees), sky (gradient
+    stops [(0..1, '#hex')] from horizon to zenith), glow, glow_amount, sky_light (the sky's light on the scene
+    relative to how bright the camera sees it), fill_color, fill (relative to the sun), haze, haze_density (per
+    unit), clouds (0 none .. 1 heavy), cloud_lit, cloud_shade.
+    """
+    v = dict(PRESETS[preset])
+    unknown = sorted(set(overrides) - set(v))
+    if unknown:
+        raise TypeError(f"outdoor(): unknown settings {unknown}")
+    v.update(overrides)
+    if sun_elevation is not None:
+        v["elevation"] = sun_elevation
+    if look:
+        kit.look("Khronos PBR Neutral", exposure=exposure)
+    sun_dir = to_sun(sun_azimuth, v["elevation"])
+    world = sky(v["sky"], sun_dir, v["glow"], v["glow_amount"], ground, v["haze"], v["clouds"], v["cloud_lit"],
+                v["cloud_shade"], cloud_band, cloud_seed, cloud_scale, 1.0, v["sky_light"] * strength)
+    sun = kit.sun_light(f"{name}.sun", sun_dir, v["sun_strength"] * strength, v["sun_color"], v["sun_angle"], collection)
+    fill = kit.sun_light(f"{name}.fill", to_sun(sun_azimuth + 180.0, 38.0), v["sun_strength"] * v["fill"] * strength,
+                         v["fill_color"], 30.0, collection)
+    fill.data.use_shadow = False
+    fill.data.specular_factor = 0.0
+    set_haze(lin(v["haze"]), v["haze_density"])
+    return SimpleNamespace(sun=sun, fill=fill, world=world, to_sun=sun_dir, values=v)

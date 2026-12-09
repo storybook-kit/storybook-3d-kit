@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run a command through a machine-wide queue for heavy work, if one is configured; otherwise run it directly.
+#   tools/q [--lane light|heavy] <command...>
+# The queue script's path comes from $HEAVY_QUEUE, or from the first line of an untracked .heavy-queue file at the
+# repository's root. It is called as `<queue> run --name <name> --lane <lane> -- <command...>`, with the name from
+# $HEAVY_NAME (default explore-3d).
+# heavy (default): renders and benches; keep one queued job under about 20 minutes.
+# light: one short render (seconds, under 1 GB).
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+Q="${HEAVY_QUEUE:-}"
+if [ -z "$Q" ] && [ -f "$ROOT/.heavy-queue" ]; then Q=$(head -n 1 "$ROOT/.heavy-queue"); fi
+LANE=heavy
+if [ "$1" = "--lane" ]; then LANE="$2"; shift 2; fi
+if [ -n "$Q" ] && [ -f "$Q" ]; then exec python3 "$Q" run --name "${HEAVY_NAME:-explore-3d}" --lane "$LANE" -- "$@"; fi
+exec "$@"

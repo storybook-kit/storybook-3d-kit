@@ -1,0 +1,66 @@
+# The storybook3d kit
+
+Python package `storybook3d` (in `src/storybook3d/`), built on Blender as a Python module (`bpy`) and its Cycles
+renderer on the CPU. Everything is code: characters, plants, places and light are built procedurally from numbers
+and seeded generators, and every render carries a record that lets anyone reproduce it byte for byte.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings |
+| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)` |
+| `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
+| `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
+| `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
+| `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
+| `src/storybook3d/cli.py` | the `storybook3d render` and `storybook3d verify` commands |
+| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`) |
+| `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
+| `src/storybook3d/light.py` | lighting presets by time of day and place |
+| `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
+| `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page |
+
+## Rules for kit code
+
+- **Deterministic.** Every random choice comes from `numpy.random.default_rng(seed)` (or `[seed, key]`) passed in or
+  derived from a fixed key. Nothing reads the time, the machine or the network.
+- **Meshes from arrays only.** No `bpy.ops.mesh.*` or `bmesh` operators: they can change edge and face-corner
+  order between processes, which changes Cycles' pixels. `core.Geo.to_object()` builds from numpy arrays. Each
+  record carries a deep `build_sha256` (`storybook3d.scenehash`), so a build that differs is named before pixels
+  are compared.
+- **Parameterised.** A character is a function of pose and expression parameters with sensible defaults; a set is a
+  function of season, time and layout parameters. No baked numbers for one shot inside the kit: those go in the
+  shot.
+- **No lettering.** No text, numbers or signs on any surface.
+- **Invented only.** Every character, place and prop is invented. "Animated-feature polish" is the quality bar, not a
+  look to copy: no studio's characters or look-alikes.
+- **Units.** One unit is one bee unit (Clover's thorax radius, about 2 mm). A five-year-old is about 1,100 mm tall,
+  so about 550 units. Sets built at true scale can be shown at any camera distance; a shot may cheat scale for
+  composition, but a kit module builds at true scale unless a parameter says otherwise.
+- **Memory.** OpenImageDenoise costs about 2 GB at 3200 × 1600 whatever the scene (an empty scene peaks near 2.8 GB with
+  the fast prefilter the render uses; 4.9–5.2 GB with the accurate one), so the budget is for the scene: under 2.5 GB at full size with `--no-denoise`.
+  Hair and instances are the levers: crowds and far plants use cheaper levels of detail (`lod`).
+- **Docstrings** say what a function builds, its parameters and units, and the names of objects a shot may need
+  (focus targets, light-linking collections).
+
+## Rendering
+
+```
+tools/q .venv/bin/storybook3d render <shot.py> --out page.png              # full size, prints the sha256
+tools/q .venv/bin/storybook3d render <shot.py> --out p.png --scale 0.25 --samples 16    # quick preview
+tools/q .venv/bin/storybook3d render <shot.py> --out c.png --crop 2200,500,600,450       # native-pixel detail
+tools/q .venv/bin/storybook3d verify page.json                              # render again, compare hashes
+.venv/bin/python -m storybook3d.wordsband page.png [--where bottom] [--overlay mask.png]   # words band calm?
+```
+
+`storybook3d.wordsband` measures a spread with the sample books' strict quiet mask (10 px cells on a 3000 × 1500
+frame, standard deviation 9, neighbourhood range 14, busy cells grown by 40 px, a 90 px safe line, gutter
+x 1390–1610) and reports the open share of each page's words band; a spread is ready when both pages are at least
+95 % open.
+
+`tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an
+untracked `.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
+`build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS` and `key_objects()` (see `cli.py`). The record
+(`page.json`) holds the shot's repository-relative path, commit, a hash of every source file used, all settings, the
+versions, the layout check and both image hashes; it holds no absolute paths.

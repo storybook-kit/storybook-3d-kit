@@ -1,0 +1,11 @@
+{
+  "name": "storybook-3d",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "three": "0.187.0"
+  }
+}

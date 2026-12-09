@@ -1,0 +1,8 @@
+# Keeps the workflows' commit pins current. The Python and Node versions are pinned exactly on purpose (a render
+# reproduces only with the same versions), so they move by hand, with new baselines.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
