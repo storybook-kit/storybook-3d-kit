@@ -26,7 +26,8 @@ character, place and story in this repository is invented.
   path inside its repository with the commit and a hash of every source file it imported, every setting that
   affects the pixels, and the versions. It holds no absolute paths.
 - **Proof:** `storybook3d verify <record>` renders the record's shot again in a fresh process and compares both the
-  scene hash and the image.
+  scene hash and the image. `storybook3d repeat <shot>` renders a shot small in several fresh processes and checks
+  they agree: a scene can give two pictures in two processes, so one verify can pass by luck.
 - **Not claimed:** the same pixels on another machine or CPU family. Cycles has CPU-specific code paths, so a render
   made elsewhere is a new baseline. `docs/COMPARISON.md` has the measurements.
 
@@ -38,6 +39,7 @@ In a clone, with [uv](https://docs.astral.sh/uv/):
 uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "comparison" group adds Mitsuba)
 .venv/bin/storybook3d render examples/clover_portrait.py --out out/clover.png --scale 0.25 --samples 32
 .venv/bin/storybook3d verify out/clover.json
+.venv/bin/storybook3d repeat examples/clover_portrait.py             # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?
 make verify
 ```
@@ -66,7 +68,8 @@ python3.13 -m venv .venv
 | `--set key=value` | a shot parameter (repeatable) |
 
 `storybook3d verify` exits 0 when the image is byte-identical, 1 when it differs and 2 when it cannot run (for
-example when the source files no longer match the record).
+example when the source files no longer match the record). `storybook3d repeat` (`--runs 5 --scale 0.25 --samples 8`,
+no denoiser) exits 0 when every run gave the same image, 1 when they differ and 2 when a run fails.
 
 ## Shots
 

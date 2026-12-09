@@ -51,5 +51,22 @@ class Build(unittest.TestCase):
             self.assertTrue(again["identical"] and again["same_build"])
 
 
+class Repeat(unittest.TestCase):
+    """`storybook3d repeat` renders a shot in several new processes and says whether the images agree."""
+
+    def test_a_reproducible_shot(self):
+        p = run(BIN / "storybook3d", "repeat", SHOT, "--runs", "2", "--scale", "1", "--samples", "2", "--threads", "2")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("IDENTICAL: 2 of 2 runs", p.stdout)
+
+    def test_a_shot_that_differs_between_processes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = run(BIN / "storybook3d", "repeat", "tests/shots/unstable.py", "--runs", "2", "--scale", "1",
+                    "--samples", "2", "--threads", "2", "--out-dir", d)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("DIFFERENT: 2 images from 2 runs", p.stdout)
+            self.assertEqual(sorted(f.name for f in Path(d).glob("run*.png")), ["run1.png", "run2.png"])
+
+
 if __name__ == "__main__":
     unittest.main()
