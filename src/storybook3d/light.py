@@ -32,7 +32,7 @@ PRESETS = {
         elevation=14.0, sun_color=(1.0, 0.78, 0.55), sun_strength=4.0, sun_angle=5.0,
         sky=[(0.0, "#f8e3cb"), (0.22, "#c9dcf0"), (0.55, "#8fb8ea"), (1.0, "#5b8fd8")],
         glow="#ffd9a4", glow_amount=0.55, sky_light=0.9, fill_color=(0.72, 0.80, 1.0), fill=0.10,
-        haze="#f1e5d8", haze_density=3.0e-5, clouds=0.30, cloud_lit="#fff3e2", cloud_shade="#c4c0d3"),
+        haze="#f1e5d8", haze_density=3.0e-5, clouds=0.30, cloud_lit="#fff3e2", cloud_shade="#c4c0d3", exposure=0.25),
     "late_morning": dict(
         elevation=44.0, sun_color=(1.0, 0.93, 0.80), sun_strength=3.9, sun_angle=3.0,
         sky=[(0.0, "#d9e9f7"), (0.25, "#a5c9f1"), (0.6, "#6ea5ea"), (1.0, "#3f7fd9")],
@@ -47,14 +47,17 @@ PRESETS = {
         elevation=5.0, sun_color=(1.0, 0.52, 0.26), sun_strength=3.8, sun_angle=9.0,
         sky=[(0.0, "#ffd08a"), (0.16, "#f4a983"), (0.42, "#c391b3"), (0.72, "#7679bd"), (1.0, "#44589f")],
         glow="#ffb45c", glow_amount=0.9, sky_light=1.1, fill_color=(0.55, 0.60, 0.95), fill=0.14,
-        haze="#f1bd92", haze_density=2.5e-5, clouds=0.45, cloud_lit="#ffd2a2", cloud_shade="#8e7fb2"),
+        haze="#f1bd92", haze_density=2.5e-5, clouds=0.45, cloud_lit="#ffd2a2", cloud_shade="#8e7fb2", exposure=0.4),
     "autumn_afternoon": dict(
         elevation=24.0, sun_color=(1.0, 0.80, 0.52), sun_strength=3.8, sun_angle=4.0,
         sky=[(0.0, "#f4e5c8"), (0.22, "#cfdcea"), (0.58, "#8eb4e0"), (1.0, "#4f86cf")],
         glow="#ffe2aa", glow_amount=0.5, sky_light=0.9, fill_color=(0.78, 0.84, 1.0), fill=0.08,
-        haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9"),
+        haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9", exposure=0.4),
 }
 HAZE_GROUP = "kit.haze"
+# how much of the sky's colour its light on the scene keeps (the camera still sees the full colour): below 1, white
+# things in shade stay a cool white instead of going blue
+SKY_LIGHT_SATURATION = 0.55
 
 
 def to_sun(azimuth, elevation):
@@ -134,7 +137,7 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
 
 
 def sky(stops, sun_dir, glow, glow_amount, ground, horizon_haze, clouds, cloud_lit, cloud_shade, cloud_band,
-        cloud_seed, cloud_scale, view, light):
+        cloud_seed, cloud_scale, view, light, light_saturation):
     """The painted sky as the scene's world. See outdoor() for the parameters."""
     w = bpy.data.worlds.new("sky")
     N = Nodes(w.node_tree)
@@ -175,7 +178,10 @@ def sky(stops, sun_dir, glow, glow_amount, ground, horizon_haze, clouds, cloud_l
         col = N.mix(N.math("MULTIPLY", alpha, 0.92), col, cc)
     col = N.mix(N.math("SUBTRACT", 1.0, N.smooth(z, -0.06, 0.0)), col, lin(ground))
     seen = N.new("ShaderNodeBackground", inputs={"Color": col, "Strength": view})
-    lit_bg = N.new("ShaderNodeBackground", inputs={"Color": col, "Strength": view * light})
+    # what the sky lights the scene with is paler than what the camera sees of it, so white things in shade stay
+    # white (a cool white) instead of going blue
+    pale = N.new("ShaderNodeHueSaturation", inputs={"Saturation": light_saturation, "Color": col}).outputs[0]
+    lit_bg = N.new("ShaderNodeBackground", inputs={"Color": pale, "Strength": view * light})
     cam = N.new("ShaderNodeLightPath").outputs["Is Camera Ray"]
     mix = N.new("ShaderNodeMixShader", inputs={0: cam, 1: lit_bg.outputs[0], 2: seen.outputs[0]})
     o = N.new("ShaderNodeOutputWorld")
@@ -185,7 +191,7 @@ def sky(stops, sun_dir, glow, glow_amount, ground, horizon_haze, clouds, cloud_l
 
 
 def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, strength=1.0, cloud_band=(3.0, 40.0),
-            cloud_seed=0, cloud_scale=1.0, ground="#56683c", exposure=0.0, look=True, collection=None,
+            cloud_seed=0, cloud_scale=1.0, ground="#56683c", exposure=None, look=True, collection=None,
             name="outdoor", **overrides):
     """Set up outdoor light for a time of day and return a namespace (sun, fill, world, to_sun, values).
 
@@ -193,13 +199,18 @@ def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, streng
     is -X); sun_elevation overrides the preset's. strength scales the sun, the fill and the sky's light together.
     cloud_band: lowest and highest elevation (degrees) where clouds may show; cloud_seed picks another sky of clouds;
     cloud_scale sizes them. ground: the colour below the horizon (it lights undersides). exposure, look: the view
-    transform is set to Khronos PBR Neutral at this exposure unless look=False.
+    transform is set to Khronos PBR Neutral unless look=False, at this exposure (None: the preset's own; the low-sun
+    presets expose up a little, as a camera would).
     overrides: any preset value: elevation, sun_color, sun_strength, sun_angle (softness, degrees), sky (gradient
     stops [(0..1, '#hex')] from horizon to zenith), glow, glow_amount, sky_light (the sky's light on the scene
-    relative to how bright the camera sees it), fill_color, fill (relative to the sun), haze, haze_density (per
-    unit), clouds (0 none .. 1 heavy), cloud_lit, cloud_shade.
+    relative to how bright the camera sees it), sky_light_saturation (default SKY_LIGHT_SATURATION; 1 lights the
+    scene with the sky's full colour), fill_color, fill (relative to the sun), haze, haze_density (per unit), clouds
+    (0 none .. 1 heavy), cloud_lit, cloud_shade.
+    exposure=0.0 with sky_light_saturation=1.0 gives the light of the kit's first commit: the sky's full colour,
+    and no exposure for a low sun.
     """
-    v = dict(PRESETS[preset])
+    v = dict(sky_light_saturation=SKY_LIGHT_SATURATION, exposure=0.0)
+    v.update(PRESETS[preset])
     unknown = sorted(set(overrides) - set(v))
     if unknown:
         raise TypeError(f"outdoor(): unknown settings {unknown}")
@@ -207,10 +218,11 @@ def outdoor(preset="late_morning", sun_azimuth=235.0, sun_elevation=None, streng
     if sun_elevation is not None:
         v["elevation"] = sun_elevation
     if look:
-        kit.look("Khronos PBR Neutral", exposure=exposure)
+        kit.look("Khronos PBR Neutral", exposure=v["exposure"] if exposure is None else exposure)
     sun_dir = to_sun(sun_azimuth, v["elevation"])
     world = sky(v["sky"], sun_dir, v["glow"], v["glow_amount"], ground, v["haze"], v["clouds"], v["cloud_lit"],
-                v["cloud_shade"], cloud_band, cloud_seed, cloud_scale, 1.0, v["sky_light"] * strength)
+                v["cloud_shade"], cloud_band, cloud_seed, cloud_scale, 1.0, v["sky_light"] * strength,
+                v["sky_light_saturation"])
     sun = kit.sun_light(f"{name}.sun", sun_dir, v["sun_strength"] * strength, v["sun_color"], v["sun_angle"], collection)
     fill = kit.sun_light(f"{name}.fill", to_sun(sun_azimuth + 180.0, 38.0), v["sun_strength"] * v["fill"] * strength,
                          v["fill_color"], 30.0, collection)

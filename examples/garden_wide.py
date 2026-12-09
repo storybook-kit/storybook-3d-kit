@@ -31,7 +31,7 @@ def build(params):
     lens, shift = g("lens", 27.0), g("shift", 0.10)
     rig = light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", 82.0), sun_elevation=g("sun_elevation", 30.0),
                         cloud_band=(g("cloud_lo", 1.5), g("cloud_hi", 10.5)), cloud_seed=g("cloud_seed", 2),
-                        exposure=g("exposure", 0.0), clouds=g("clouds", 0.6), cloud_scale=g("cloud_scale", 0.8))
+                        exposure=g("exposure", None), clouds=g("clouds", 0.6), cloud_scale=g("cloud_scale", 0.8))
     kit.cycles_quality(diffuse=3, glossy=2, transmission=4, transparent=12, clamp_indirect=5.0)
     view = garden.View(eye, target, lens=lens, aspect=params["width"] / params["height"], shift_y=shift)
     # test aids: --set without=lawn+clover leaves parts out (to see what each costs); --set canopy=0.5 thins the crown
@@ -42,8 +42,8 @@ def build(params):
                             include=set(garden.PARTS) - without,
                             lod_distances=(g("lod_near", 2200.0), g("lod_far", 5000.0)),
                             tree=dict(detail=g("tree_detail", "far"), canopy=g("canopy", 1.0),
-                                      # the hollow is a little larger than life so the entrance reads from across the lawn
-                                      hollow=(g("hollow", 36.0), g("hollow", 36.0) * 1.28), entrance_radius=g("entrance_radius", 13.0)))
+                                      # the hole is larger than life (6.4 cm) so the entrance reads from across the lawn
+                                      entrance_radius=g("entrance_radius", 16.0)))
     if _g.tree:                                                                     # the trunk sits in its crown's shade: lift it
         light.lift(_g.tree.wood, kit.unit(eye - _g.regions["tree"].base + np.array([2500.0, 0.0, 2500.0])), g("lift", 1.3))
     cam = kit.camera("camera", tuple(eye), tuple(target), lens=lens, clip=(20.0, 200000.0))

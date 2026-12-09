@@ -32,6 +32,10 @@ from ..core import Geo, lin, lin3, rot, frame, unit, smoothstep
 
 # ------------------------------------------------------------------------------------------------- small helpers
 
+# the alpha of 'col' on a petal whose back a material shades apart (apple_blossom); paint() gives everything else 1.
+# It rides in 'col' because merged pieces keep only the attributes they all have (Geo.merge)
+PETAL_ALPHA = 0.0
+
 
 def paint(geo, rgb):
     """Set the per-vertex 'col' (and drop other attributes so pieces merge cleanly)."""
@@ -271,12 +275,16 @@ def borage_bud(rng, size=1.0):
 def apple_blossom(rng, size=3.4, stamens=13, light=False):
     """Open apple blossom facing +Z: five round white petals blushed pink, a tuft of yellow stamens. light: coarser
     petals and a few plain stamens, for a blossom on a tree seen whole."""
+    if light:                                                                        # a little larger, to hold its white from afar
+        size = size * 1.15
     p = sheet(size, size * 0.98, round_tip, *((5, 4) if light else (10, 7)), cup=0.16, arch=0.12)
     u, v = p.attrs["uvw"][:, 0], p.attrs["uvw"][:, 1]
-    blush = np.clip(smoothstep(0.45, 1.0, u) * 0.6 + smoothstep(0.25, 0.5, np.abs(v - 0.5)) * 0.5, 0, 1)
-    col = blend("#fff7f3", "#f7a3bf", blush * rng.uniform(0.45, 0.95))
-    col = blend("#eef2c4", col, smoothstep(0.0, 0.22, u))
-    geos = [ring(paint(p, col), 5, radius=0.25, tilt=rng.uniform(14, 30), spin0=rng.uniform(0, 72))]
+    blush = np.clip(smoothstep(0.55, 1.0, u) * 0.4 + smoothstep(0.3, 0.5, np.abs(v - 0.5)) * 0.3, 0, 1)
+    col = blend("#fffdfb", "#fbc4d4", blush * rng.uniform(0.25, 0.8))
+    col = blend("#f3f6d8", col, smoothstep(0.0, 0.16, u))
+    petal = paint(p, col)
+    petal.attrs["col"][:, 3] = PETAL_ALPHA
+    geos = [ring(petal, 5, radius=0.25, tilt=rng.uniform(14, 30), spin0=rng.uniform(0, 72))]
     geos.append(paint(kit.uv_sphere((0.5, 0.5, 0.3), 8, 5), lin3("#c9d266")))
     for k in range(stamens):
         a = rng.uniform(0, 2 * math.pi)
@@ -285,7 +293,8 @@ def apple_blossom(rng, size=3.4, stamens=13, light=False):
         if not light:
             geos.append(paint(kit.tube(np.array([[0, 0, 0.1], tip * [0.5, 0.5, 0.6], tip]), 0.045, 4), lin3("#f6f0cc")))
         geos.append(paint(kit.uv_sphere(0.22 if light else 0.16, *((4, 3) if light else (6, 4))).transformed(frame(tip)), lin3("#f1c232")))
-    geos.append(paint(kit.uv_sphere((0.6, 0.6, 0.75), 8, 5).transformed(frame([0, 0, -0.55])), lin3("#7aa648")))
+    if not light:
+        geos.append(paint(kit.uv_sphere((0.6, 0.6, 0.75), 8, 5).transformed(frame([0, 0, -0.55])), lin3("#7aa648")))
     return Geo.merge(geos)
 
 
@@ -307,9 +316,9 @@ def apple_leaf(rng, length=6.5, turn=0.0, young=0.0, light=False):
     rib = np.exp(-((v - 0.5) / 0.06) ** 2) * 0.5
     if rng.random() < turn:
         k = rng.random()
-        gold = blend(blend("#e3b52a", "#d87a22", smoothstep(0.15, 0.7, k)), "#a3471f", smoothstep(0.7, 1.0, k))
+        gold = blend(blend("#cfc24a", "#d8ac30", smoothstep(0.2, 0.8, k)), "#b8782a", smoothstep(0.9, 1.0, k))
         edge = smoothstep(0.15, 0.5, np.abs(v - 0.5)) * 0.5 + smoothstep(0.5, 1.0, u) * 0.5
-        col = blend(col, gold, np.clip(rng.uniform(0.45, 1.0) + edge * 0.5, 0, 1))
+        col = blend(col, gold, np.clip(rng.uniform(0.3, 0.85) + edge * 0.4, 0, 1))
         col = blend(col, "#e9cf6a", rib * 0.7)
     else:
         col = blend(col, "#c2dc86", rib)

@@ -4,8 +4,9 @@
 
 What is built, all from one seed:
   the trunk     a leaning, fluted, burled column whose surface is one height field over (angle, height): root
-                flare, burls, plated bark with real fissures in five sizes, and the hollow (an old limb scar with a
-                swollen collar) holding the small round hive entrance with its worn lip. The mesh is graded: dense
+                flare, burls, flaky plated bark with real cracks in five sizes and long deep fissures, and the small
+                round hive entrance: a dark hole with a rolled lip of wound wood round it, bark-coloured, polished
+                pale only in a narrow band at the hole's edge where the bees' feet pass. The mesh is graded: dense
                 round the entrance, coarse elsewhere, and each size of bark detail fades out where the mesh is too
                 coarse to carry it, so one function serves a bee-scale close-up and a whole tree far off.
   the limbs     scaffold limbs, branches and twigs grown inside a crown envelope, with ridged bark on the thick ones.
@@ -32,6 +33,7 @@ the entrance and `b` units above it, for standing a bee on the trunk.
 """
 import math
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import bpy
 import numpy as np
@@ -45,42 +47,93 @@ SEASONS = {
     "spring": dict(blossom=1.0, leaf=0.3, young=1.0, turn=0.0, apples=0.0, petal_fall=0.0),
     "late_spring": dict(blossom=0.5, leaf=0.75, young=0.7, turn=0.0, apples=0.0, petal_fall=0.5),
     "summer": dict(blossom=0.0, leaf=1.0, young=0.0, turn=0.0, apples=0.0, petal_fall=0.0),
-    "autumn": dict(blossom=0.0, leaf=0.8, young=0.0, turn=0.6, apples=1.0, petal_fall=0.0, leaf_fall=0.6, windfalls=12),
+    "autumn": dict(blossom=0.0, leaf=0.85, young=0.0, turn=0.5, apples=1.0, petal_fall=0.0, leaf_fall=0.6, windfalls=12),
 }
 # fine step near the entrance, radius of the fine patch, coarse step elsewhere (units)
 DETAIL = {"far": (None, 0.0, 5.0), "near": (0.7, 70.0, 5.0), "bee": (0.2, 40.0, 5.0)}
 # bark plates: (width round the trunk, height along it, depth of the fissures between them), coarse to fine
 BARK = ((30.0, 100.0, 6.0), (11.0, 36.0, 2.3), (4.0, 12.0, 0.85), (1.45, 4.4, 0.3), (0.5, 1.3, 0.1))
+FISSURES = 11                 # long deep fissures round the trunk
+LIP = (1.45, 1.6)             # the rolled lip round the entrance reaches this far: entrance radii sideways, up and down
+# a limb's two plate sizes span only two or three of its mesh steps, under the four the trunk's bark needs; a limb is
+# seen from afar, where those coarser edges do not show, so its bark is cut as if its mesh were twice as fine
+LIMB_DETAIL = 2.0
 
 
 # ------------------------------------------------------------------------------------------------- bark
 
 
-def bark_relief(s, t, period, seed, ds, dt, octaves=BARK):
-    """Plated bark as a height (0 on the plates, negative in the fissures). s runs round the trunk (period `period`),
-    t along it; ds, dt are the mesh steps there, and each size of plate is left out where the mesh cannot carry it.
-    Returns (height, groove 0..1, plate id 0..1)."""
+class Relief(NamedTuple):
+    height: np.ndarray        # 0 on the plates, negative in the cracks
+    crack: np.ndarray         # 0..1, 1 deep in a crack
+    plate: np.ndarray         # 0..1, one value per plate
+    flake: np.ndarray         # 0..1, one value per flake on the plates
+
+
+def bark_relief(s, t, period, seed, ds, dt, octaves=BARK, fissures=0, detail=1.0):
+    """Old bark as a height: plates and, on them, smaller and smaller flakes, each a flat scale at its own level that
+    lifts a little at its lower edge, with narrow steep cracks between (deep ones between the plates). A slow warp
+    along the trunk makes the sizes uneven: long vertical strips in one place, small broken scales in another. The
+    two smallest sizes are soft creases, not steps. fissures: how many long deep vertical fissures cut through the
+    plates round the whole trunk, each wandering and running for a stretch before it closes. s runs round the trunk
+    (period `period`), t along it; ds, dt are the mesh steps there, and each size is left out where the mesh cannot
+    carry it (about four steps across). detail > 1 cuts the bark as if the mesh were that many times finer (see
+    LIMB_DETAIL). Returns a Relief (height, crack, plate, flake)."""
     s, t = np.asarray(s, np.float64), np.asarray(t, np.float64)
+    if detail != 1.0:
+        ds, dt = np.asarray(ds, np.float64) / detail, np.asarray(dt, np.float64) / detail
     ds, dt = np.broadcast_to(ds, s.shape), np.broadcast_to(dt, s.shape)
-    h, groove, plate = np.zeros(s.shape), np.zeros(s.shape), np.full(s.shape, 0.5)
+    h, crack, plate, flake = np.zeros(s.shape), np.zeros(s.shape), np.full(s.shape, 0.5), np.full(s.shape, 0.5)
+    # some stretches of bark are broken into small scales, others stay long smooth strips
+    nb = max(2, round(period / 45.0))
+    broken = smoothstep(0.32, 0.56, flora.value_noise(s / period * nb, t / 130.0, seed + 77, nb))
     for k, (cw, ch, depth) in enumerate(octaves):
-        w = smoothstep(1.3, 2.6, cw / ds) * smoothstep(1.3, 2.6, ch / dt)
-        m = w > 0
+        w = smoothstep(2.4, 4.6, cw / ds) * smoothstep(2.4, 4.6, ch / dt)                      # four mesh steps across a scale,
+        if k >= 2:
+            w = w * (0.45 + 0.55 * broken)
+        m = w > 0                                                                             # or its edges come out as blocks
         if not m.any():
             continue
         n = max(3, round(period / cw))
         nw = max(1, round(n / 2.7))
         sm, tm = s[m], t[m]
         warp = flora.value_noise(sm / period * nw, tm / (ch * 1.9), seed + 10 * k + 5, nw) - 0.5
-        warp2 = flora.value_noise(sm / period * nw, tm / (ch * 1.9), seed + 10 * k + 6, nw) - 0.5
-        f1, f2, cid, ox, oy = flora.worley(sm / period * n + 0.9 * warp, tm / ch + 0.5 * warp2, seed + 10 * k, n)
-        ridge = smoothstep(0.0, 0.42, f2 - f1)
-        hk = depth * (ridge - 1.0) + depth * (0.30 * (cid - 0.5) + 0.22 * np.clip(-oy, -0.6, 0.6)) * ridge
-        h[m] += w[m] * hk
-        groove[m] = np.maximum(groove[m], w[m] * (1 - ridge) * (1.0 if k < 3 else 0.5))
+        slow = flora.value_noise(sm / period * nw, tm / (ch * 3.4), seed + 10 * k + 6, nw) - 0.5
+        f1, f2, cid, ox, oy = flora.worley(sm / period * n + 1.1 * warp, tm / ch + 1.8 * slow, seed + 10 * k, n)
+        soft = k >= 3
+        # a crack's edge is never steeper than four mesh steps: no sawtooth where the grid is coarse
+        edge = np.maximum((0.20, 0.15, 0.13, 0.34, 0.34)[min(k, 4)], np.minimum(np.maximum(4.0 * ds[m] / cw, 4.0 * dt[m] / ch), 0.45))
+        gap = 1.0 - smoothstep(0.0, edge, f2 - f1)                                             # 1 in the crack
+        level = (0.45 if soft else 1.0) * (0.4 + 0.6 * smoothstep(3.5, 0.8, ds[m]))            # plates lie flatter far off
+        top = depth * (0.5 * (cid - 0.5) + 0.38 * np.clip(-oy, -0.6, 0.6)) * level
+        h[m] += w[m] * (top * (1.0 - gap) - depth * gap * (0.6 if soft else 1.0))
+        crack[m] = np.maximum(crack[m], w[m] * gap * (1.0, 0.9, 0.75, 0.4, 0.3)[min(k, 4)])
         if k == 0:
             plate[m] = cid
-    return h, groove, plate
+        elif not soft:
+            flake[m] = np.where(w[m] > 0.5, cid, flake[m])
+    wl = smoothstep(1.3, 0.6, ds) * (1.0 - broken)                                            # the strips: lengthwise cracks,
+    if wl.max() > 0:                                                                          # wandering slowly, every centimetre or so
+        ng = max(3, round(period / 5.5))
+        v = np.abs(flora.value_noise(s / period * ng, t / 160.0, seed + 78, ng) - 0.5) * 2.0
+        line = 1.0 - smoothstep(0.0, np.maximum(0.09, 0.7 * ds), v)
+        h = h - wl * line * 1.0
+        crack = np.maximum(crack, wl * line * 0.7)
+    if fissures:
+        w = smoothstep(1.2, 2.4, 3.0 / ds)                                                    # a fissure is about 5 units wide
+        if w.max() > 0:
+            deep = np.zeros(s.shape)
+            for j in range(fissures):
+                s0 = period * (j + float(flora.hash01(np.array([j]), np.array([0]), seed + 502)[0])) / fissures
+                wander = 22.0 * (flora.value_noise(t / 95.0, np.full(t.shape, j * 7.3), seed + 500) - 0.5) \
+                    + 7.0 * (flora.value_noise(t / 21.0, np.full(t.shape, j * 5.1), seed + 503) - 0.5)
+                off = (s - s0 - wander + period / 2) % period - period / 2
+                runs = smoothstep(0.42, 0.62, flora.value_noise(t / 170.0 + j * 3.1, np.full(t.shape, j * 1.7), seed + 501))
+                width = np.maximum(1.8 + 1.6 * flora.value_noise(t / 40.0, np.full(t.shape, j * 2.3), seed + 504), 1.2 * ds)
+                deep = np.maximum(deep, runs * np.exp(-(off / width) ** 2))
+            h = h - w * deep * 6.5
+            crack = np.maximum(crack, w * deep)
+    return Relief(h, crack, plate, flake)
 
 
 class Trunk:
@@ -88,7 +141,7 @@ class Trunk:
     the origin, +Z up; cross-sections are horizontal."""
 
     def __init__(self, rng, radius=120.0, height=650.0, entrance_height=430.0, entrance_azimuth=-60.0,
-                 entrance_radius=9.0, hollow=(15.5, 19.5), lean=(-0.07, 0.03)):
+                 entrance_radius=9.0, lip=LIP, lean=(-0.07, 0.03), fissures=FISSURES):
         self.R0, self.H = float(radius), float(height)
         self.cap = radius * 0.8
         self.Rref = radius * 1.1
@@ -99,7 +152,10 @@ class Trunk:
         self.twist = rng.uniform(0.0007, 0.0011) * (1 if rng.random() < 0.5 else -1)
         self.seed = int(rng.integers(1, 2 ** 30))
         self.te, self.the = float(entrance_height), math.radians(entrance_azimuth)
-        self.re, self.hollow = float(entrance_radius), hollow
+        self.re = float(entrance_radius)
+        self.hollow = (lip[0] * self.re, lip[1] * self.re)                  # the lip's outer edge, units
+        self.fissures = int(fissures)
+        hollow = self.hollow
         self.rim = rng.uniform(0, 2 * math.pi, 3)
         self.cracks = rng.uniform(0, 2 * math.pi, 6)
         self.burls = []
@@ -129,7 +185,8 @@ class Trunk:
         return a, t - self.te
 
     def surface(self, th, t, ds=0.1, dt=0.1, shade=False):
-        """Radius at (angle, height) for mesh steps (ds, dt); with shade=True also colour, roughness and pit depth."""
+        """Radius at (angle, height) for mesh steps (ds, dt); with shade=True also colour, roughness, the mask of the
+        dark inside of the hole (the mesh's 'pit') and the glow inside it ('ember')."""
         th, t = np.asarray(th, np.float64), np.asarray(t, np.float64)
         R = self.base_radius(t)
         tw = th - self.twist * t
@@ -139,63 +196,83 @@ class Trunk:
         for bth, bt, hgt, sig in self.burls:
             da = ((th - bth + math.pi) % (2 * math.pi) - math.pi) * self.R0
             r = r + hgt * np.exp(-(da ** 2 + (t - bt) ** 2) / (2 * sig ** 2))
-        # the hollow: a swollen collar round a smooth recessed face, and in it the round entrance with its lip
+        # the cavity's rim: a rolled lip of wound wood round the hole, bark-coloured, with a narrow worn edge right at
+        # the hole where the bees' feet pass. `hollow` is the roll's outer edge (rho = 1 there).
         a, b = self.local(th, t)
         rho = np.sqrt((a / self.hollow[0]) ** 2 + (b / self.hollow[1]) ** 2)
         phi = np.arctan2(b, a)
         d = np.hypot(a, b) / (1 + 0.05 * np.sin(3 * phi + self.rim[0]) + 0.03 * np.sin(5 * phi + self.rim[1]))
         re = self.re
-        collar = np.exp(-((rho - 1.0) / 0.28) ** 2) * (1 + 0.2 * np.sin(4 * phi + self.rim[2]))
-        face = smoothstep(0.95, 0.45, rho)
-        lip = np.exp(-((d - 1.38 * re) / (0.42 * re)) ** 2) * (1 + 0.6 * np.clip(-b / np.maximum(d, 1e-6), 0, 1))
-        pit = smoothstep(1.08 * re, 0.70 * re, d)
-        keep = smoothstep(0.78, 1.3, rho)                                          # bark stops at the collar
+        pit = smoothstep(1.06 * re, 0.72 * re, d)
+        below = np.clip(-b / np.maximum(d, 1e-6), 0, 1)
+        roll = np.exp(-((d - 1.24 * re) / (0.30 * re)) ** 2) * (1 + 0.35 * below) * (1 + 0.12 * np.sin(4 * phi + self.rim[2]))
+        rim = smoothstep(1.14, 0.90, rho)                                          # 1 on the wound wood, 0 on the bark
+        dark = smoothstep(1.19 * re, 1.05 * re, d)                                 # inside the hole: dark from just below the crest
+        worn = smoothstep(1.34 * re, 1.21 * re, d) * (1 - dark)                    # the polished edge: about 0.2 radius wide
+        keep = 1.0 - rim
         s = tw * self.Rref
-        relief, groove, plate = bark_relief(s, t, self.period, self.seed, ds, dt)
-        grain = 0.0
+        relief, crack, plate, flake = bark_relief(s, t, self.period, self.seed, ds, dt, fissures=self.fissures)
         fine = np.broadcast_to(smoothstep(1.2, 0.5, np.maximum(ds, dt)), th.shape)
+        # on the roll: the bark's own texture at reduced depth, fine scales of wound wood, and a few shallow furrows
+        # that run round with the lip, coming and going
+        furrow, scale_h, scale_edge, scale_id = 0.0, 0.0, np.zeros(th.shape), np.full(th.shape, 0.5)
         if fine.max() > 0:
-            # weathered wood inside the collar, only where the mesh can carry it: faint rings, fine grain, and a few
-            # drying cracks running out from the hole
-            crack = np.zeros(th.shape)
-            for ck in self.cracks:
-                dphi = (phi - ck + math.pi) % (2 * math.pi) - math.pi
-                crack = np.maximum(crack, np.exp(-(dphi * np.maximum(d, 1.0) / 0.22) ** 2))
-            crack = crack * smoothstep(1.5 * re, 1.9 * re, d) * smoothstep(0.98, 0.8, rho)
-            grain = fine * face * (0.10 * np.sin(rho * 26.0 + 2.0 * flora.value_noise(a / 6.0, b / 6.0, self.seed + 91))
-                                   + 0.12 * (flora.value_noise(a / 0.9, b / 3.4, self.seed + 92) - 0.5) - 0.7 * crack)
-        r = (r + 0.4 * re * np.exp(-(rho / 1.8) ** 2) + 0.75 * re * collar - 0.55 * re * face
-             + relief * (0.1 + 0.9 * keep) * (1 - pit) + grain * (1 - pit) + 0.30 * re * lip * (1 - pit) - 5.0 * re * pit)
+            turn = phi / (2 * math.pi)
+            wob = flora.value_noise(turn * 9.0 + 4.5, np.zeros(th.shape), self.seed + 93, 9)
+            comes = smoothstep(0.25, 0.6, flora.value_noise(turn * 7.0 + 3.5, d / re * 2.0, self.seed + 95, 7))
+            furrow = fine * rim * (1 - worn) * 0.07 * re * comes * (0.5 + 0.5 * np.cos(2 * math.pi * (d / re - 1.2) / 0.3 + 2.6 * wob)) ** 4
+            n_sc = 27                                                              # scales round the lip, each about 0.3 x 0.1 radius
+            f1, f2, scale_id, _, _ = flora.worley(turn * n_sc + n_sc + 0.8 * wob, d / (0.10 * re), self.seed + 96, n_sc)
+            scale_edge = fine * rim * (1 - worn) * (1.0 - smoothstep(0.0, 0.3, f2 - f1))
+            scale_h = 0.02 * re * scale_edge - fine * rim * (1 - worn) * 0.016 * re * (scale_id - 0.5)
+        on_rim = np.clip(relief, -1.2, None) * 0.6 * rim * (1 - worn)
+        r = (r + 0.25 * re * np.exp(-(rho / 1.9) ** 2) + 0.5 * re * roll * (1 - pit)
+             + (relief * keep + on_rim - furrow - scale_h) * (1 - pit) - 5.0 * re * pit)
         if not shade:
             return r
+        # grey-brown plates, every flake its own value; cracks dark, darker with depth. The contrast between plates
+        # falls where the mesh is coarse, so a trunk across the lawn is not a patchwork
+        near = np.broadcast_to(0.2 + 0.8 * smoothstep(3.5, 0.8, np.maximum(ds, dt)), th.shape)
         tone = flora.value_noise(s / 61.0, t / 143.0, self.seed + 40)
-        col = blend(blend("#8a7a68", "#b0a595", plate), "#94765a", tone * 0.6)
-        col = blend(col, "#20170f", np.clip(groove, 0, 1) ** 0.8 * keep)
-        lich = smoothstep(0.6, 0.76, flora.fbm(s / 37.0, t / 49.0, self.seed + 41, 3)) * (1 - groove) * keep
-        col = blend(col, "#b3b8a0", lich * 0.7 * smoothstep(40.0, 260.0, t))
-        speck = smoothstep(0.80, 0.9, flora.value_noise(s / 3.1, t / 3.7, self.seed + 42)) * lich
-        col = blend(col, "#cfae3f", speck * 0.8)
-        moss = smoothstep(0.42, 0.66, flora.fbm(s / 44.0, t / 38.0, self.seed + 43, 3)) * smoothstep(300.0, 20.0, t)
-        col = blend(col, "#55702a", moss * 0.85 * keep)
-        ring = 0.5 + 0.5 * np.sin(rho * 26.0)
-        col = blend(col, blend("#8a745c", "#b59c7b", ring), face)
-        col = blend(col, "#6e5c4c", np.clip(collar, 0, 1) * 0.55 * (1 - face))
-        wear = np.exp(-((d - 1.3 * re) / (0.75 * re)) ** 2)
-        stain = np.exp(-(a / (1.2 * re)) ** 2) * smoothstep(0.0, -1.2 * re, b) * smoothstep(-6.0 * re, -2.0 * re, b)
-        col = blend(col, "#5a3d22", np.clip(wear * 0.8 + stain * 0.45, 0, 1))
-        col = blend(col, "#070403", pit ** 0.6)
-        rough = 0.93 - 0.45 * np.clip(wear, 0, 1) * (1 - pit)
-        ember = pit * np.clip(1 - (d / (0.8 * re)) ** 2, 0, 1) ** 0.7                  # the glow inside: bright deep in, dark at the rim
-        return r, col, rough, pit, ember
+        pl = 0.5 + (plate - 0.5) * near
+        col = blend(blend("#4a443f", "#77706a", smoothstep(0.0, 0.5, pl)), "#a09a90", smoothstep(0.5, 1.0, pl))
+        col = blend(col, "#6b5644", smoothstep(0.45, 0.8, tone) * 0.7 * near) * (1.0 + 0.68 * (flake - 0.5) * near)[:, None]
+        crevice = np.clip(crack, 0, 1) ** 0.5
+        soft = 0.25 + 0.75 * near
+        col = blend(col, "#110b07", crevice * 0.94 * soft * keep)
+        col = blend(col, "#090604", smoothstep(-0.2, -2.6, relief) * 0.92 * soft * keep)
+        # lichen in soft grey-green patches on the plates; a little green moss low in the cracks, more toward the foot
+        lich = smoothstep(0.54, 0.74, flora.fbm(s / 55.0, t / 70.0, self.seed + 41, 3)) * (1 - crevice) * keep
+        col = blend(col, "#aab8a6", lich * 0.75 * smoothstep(40.0, 260.0, t))
+        low = smoothstep(560.0, 40.0, t)
+        moss = crevice ** 2 * smoothstep(0.5, 0.8, flora.fbm(s / 40.0, t / 60.0, self.seed + 43, 3)) * (0.3 + 0.7 * low)
+        moss = np.maximum(moss, smoothstep(0.45, 0.7, flora.fbm(s / 44.0, t / 38.0, self.seed + 44, 3)) * smoothstep(260.0, 20.0, t))
+        col = blend(col, "#4c6a2a", moss * 0.5 * keep)
+        # the rolled lip: the bark's own grey-brown, a little paler and smoother, darker in its creases and furrows
+        wood = blend("#554e47", "#7a7268", flora.value_noise(a / 5.0, b / 7.0, self.seed + 94)) * (0.74 + 0.52 * scale_id)[:, None]
+        wood = blend(wood, "#231b15", np.clip(crevice * 0.7 + np.asarray(furrow) / (0.07 * re) * 0.6 + scale_edge * 0.38, 0, 0.85))
+        col = blend(col, wood, rim)
+        stain = np.exp(-(a / (1.2 * re)) ** 2) * smoothstep(0.0, -1.2 * re, b) * smoothstep(-5.0 * re, -1.8 * re, b)
+        col = blend(col, "#6a5238", stain * 0.3)
+        col = blend(col, "#b3a48e", worn * 0.8)                                     # pale and polished only at the hole's edge
+        # the inner slope faces the grass and takes its green light: a warm brown there keeps the hole's mouth warm
+        col = blend(col, "#7a4a2c", smoothstep(1.23 * re, 1.10 * re, d) * 0.85)
+        col = blend(col, "#170a04", dark)                                           # the hole goes to a warm dark
+        rough = 0.97 + 0.03 * lich - 0.10 * rim - 0.45 * worn
+        rough = np.maximum(np.clip(rough, 0.35, 1.0), dark)                             # nothing shines inside the hole
+        ember = smoothstep(1.10 * re, 0.0, d) ** 1.6                                    # the glow inside: faint on the walls, bright deep in
+        return r, col, rough, dark, ember
 
     def point(self, th, t, r):
         cx, cy = self.centre(t)
         return np.stack([cx + r * np.cos(th), cy + r * np.sin(th), np.broadcast_to(t, np.shape(r))], -1)
 
-    def mesh(self, fine, fine_radius, coarse):
-        """The trunk as one graded grid: steps of `fine` within `fine_radius` of the entrance, growing to `coarse`."""
-        arc = _graded(-math.pi * self.Rref, math.pi * self.Rref, 0.0, fine, coarse, fine_radius)[:-1]
-        tt = _graded(-24.0, self.H + self.cap, self.te, fine, coarse, fine_radius)
+    def mesh(self, fine, fine_radius, coarse, centre=(0.0, 0.0)):
+        """The trunk as one graded grid: steps of `fine` within `fine_radius` of a point `centre` (units to the right
+        of the entrance, units above it), growing to `coarse`."""
+        arc = _graded(-math.pi * self.Rref, math.pi * self.Rref, centre[0] * self.Rref / float(self.base_radius(self.te)),
+                      fine, coarse, fine_radius)[:-1]
+        tt = _graded(-24.0, self.H + self.cap, self.te + centre[1], fine, coarse, fine_radius)
         th = self.the + arc / self.Rref
         # the surface is periodic in the angle; steps are measured on the reference circle
         ds = np.gradient(np.concatenate([arc[-1:] - 2 * math.pi * self.Rref, arc, arc[:1] + 2 * math.pi * self.Rref]))[1:-1]
@@ -261,21 +338,22 @@ def _graded(lo, hi, centre, fine, coarse, flat, growth=1.08):
 
 def mat_tree_bark(name, glow=0.0, glow_color="#ff9d30"):
     """Bark shaded from the trunk's own attributes ('col', 'rough', 'ember'), with streaked shader noise and a fine bump
-    below the size of the mesh. glow lights the inside of the hollow with warm emission (the 'ember' attribute)."""
+    below the size of the mesh. Nothing reflects inside the hole ('pit'), so it stays a warm dark under a blue sky. glow
+    lights the inside of the hollow with warm emission (the 'ember' attribute)."""
     m, N = kit.material(name)
     co = N.new("ShaderNodeTexCoord").outputs["Object"]
     mp = N.new("ShaderNodeMapping", inputs={"Scale": (1.0, 1.0, 0.24)})
     N.set(mp, "Vector", co)
     streak = N.noise(0.8, 5.0, 0.62, vector=mp.outputs[0])
     micro = N.noise(5.0, 3.0, 0.55, vector=co)
-    shade = N.math("ADD", 0.86, N.math("MULTIPLY", streak, 0.28))
+    shade = N.math("ADD", 0.9, N.math("MULTIPLY", streak, 0.2))
     col = N.new("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY",
                 inputs={"Factor_Float": 1.0, "A_Color": N.attr("col", "Color")})
     N.set(col, "B_Color", N.new("ShaderNodeCombineColor", inputs={0: shade, 1: shade, 2: shade}).outputs[0])
     p = N.principled(**{"Base Color": N.out(col, "Result_Color"), "Roughness": N.attr("rough", "Fac"),
-                        "Specular IOR Level": 0.12})
-    height = N.math("ADD", streak, N.math("MULTIPLY", micro, 0.35))
-    N.set(p, "Normal", N.bump(height, 0.35, 0.3))
+                        "Specular IOR Level": N.math("MULTIPLY", 0.3, N.math("SUBTRACT", 1.0, N.attr("pit", "Fac")))})
+    height = N.math("ADD", N.math("MULTIPLY", streak, 0.6), N.math("MULTIPLY", micro, 0.5))
+    N.set(p, "Normal", N.bump(height, 0.3, 0.2))
     N.set(p, "Emission Color", lin(glow_color))
     N.set(p, "Emission Strength", N.math("MULTIPLY", N.attr("ember", "Fac"), glow))
     N.output(p)
@@ -304,7 +382,8 @@ def limb_geo(path, radii, seed, sides=20, ridge=1.0):
     period = 2 * math.pi * rbar
     S, PH = np.meshgrid(s, ph, indexing="ij")
     octs = tuple((cw, ch, d * ridge) for cw, ch, d in ((rbar * 0.9, rbar * 3.2, rbar * 0.13), (rbar * 0.3, rbar * 1.0, rbar * 0.05)))
-    h, groove, plate = bark_relief(PH * rbar, S, period, seed, period / sides, max(float(seg.mean()), 1e-3), octs)
+    h, crack, plate, _ = bark_relief(PH * rbar, S, period, seed, period / sides, max(float(seg.mean()), 1e-3), octs,
+                                      detail=LIMB_DETAIL)
     lump = 1 + 0.09 * (flora.value_noise(S / (rbar * 2.5), PH * 0.0, seed + 3) - 0.5)
     rr = R[:, None] * lump + h * np.minimum(1.0, R[:, None] / rbar)
     V = (P[:, None, :] + rr[:, :, None] * (np.cos(PH)[:, :, None] * Nn[:, None, :] + np.sin(PH)[:, :, None] * B[:, None, :]))
@@ -313,13 +392,14 @@ def limb_geo(path, radii, seed, sides=20, ridge=1.0):
     verts = np.concatenate([V.reshape(-1, 3), P[-1:] + T[-1:] * R[-1] * 0.6])
     a = (n - 1) * sides + np.arange(sides)
     tris = np.stack([np.full(sides, len(verts) - 1), a, (n - 1) * sides + (np.arange(sides) + 1) % sides], 1)
-    col = blend(blend("#7d6c5c", "#a2978a", plate), "#2a1f16", groove ** 0.8)
-    lich = smoothstep(0.62, 0.8, flora.value_noise(S / 40.0, PH * 1.3, seed + 4)) * (1 - groove)
-    col = blend(col, "#a9b38c", lich * 0.45).reshape(-1, 3)
+    col = blend(blend("#4a443f", "#77706a", smoothstep(0.0, 0.5, plate)), "#a09a90", smoothstep(0.5, 1.0, plate))
+    col = blend(blend(col, "#77706a", 0.5), "#110b07", crack ** 0.5 * 0.5)                 # limbs are seen from afar: low contrast
+    lich = smoothstep(0.5, 0.75, flora.value_noise(S / 40.0, PH * 1.3, seed + 4)) * (1 - crack)
+    col = blend(col, "#aab8a6", lich * 0.4).reshape(-1, 3)
     col = np.concatenate([col, col[-1:]])
     geo = Geo(verts, np.stack([i, j, j + sides, i + sides], 1), tris)
     geo.attrs = {"col": np.concatenate([col, np.ones((len(col), 1))], 1).astype(np.float32),
-                 "rough": np.full(len(verts), 0.92, np.float32), "pit": np.zeros(len(verts), np.float32),
+                 "rough": np.full(len(verts), 0.97, np.float32), "pit": np.zeros(len(verts), np.float32),
                  "ember": np.zeros(len(verts), np.float32)}
     return geo
 
@@ -510,6 +590,27 @@ def apple(rng, radius=15.0, stalk=9.0):
     return Geo.merge([body, paint(st, lin3("#5a4028"))])
 
 
+def mat_foliage(name, translucent=0.45, back="#f4a6bf", vary=0.04):
+    """Blossom and leaves of the crown, coloured from 'col'. A vertex whose colour has alpha flora.PETAL_ALPHA (0),
+    as flora.apple_blossom marks its petals, is a petal: its outer face (the back of the flower) takes the deeper pink
+    of an apple petal's back, its inner face stays as painted. Everything else has alpha 1 (flora.paint). translucent
+    lets light through petals and leaves; vary shifts the value a little per spray."""
+    m, N = kit.material(name)
+    a = N.new("ShaderNodeAttribute", attribute_name="col")
+    petal = N.math("SUBTRACT", 1.0, a.outputs["Alpha"], clamp=True)
+    outer = N.math("MULTIPLY", petal, N.math("SUBTRACT", 1.0, N.new("ShaderNodeNewGeometry").outputs["Backfacing"]))
+    col = N.mix(N.math("MULTIPLY", outer, 0.35), a.outputs["Color"], lin(back))
+    if vary:
+        info = N.new("ShaderNodeObjectInfo")
+        hsv = N.new("ShaderNodeHueSaturation", inputs={"Color": col})
+        N.set(hsv, "Value", N.math("ADD", 1.0 - vary, N.math("MULTIPLY", info.outputs["Random"], 2 * vary)))
+        col = hsv.outputs[0]
+    p = N.principled(**{"Base Color": col, "Roughness": 0.5, "Specular IOR Level": 0.3, "Sheen Weight": 0.2})
+    tr = N.new("ShaderNodeBsdfTranslucent", inputs={"Color": col})
+    N.output(N.new("ShaderNodeMixShader", inputs={0: translucent, 1: p.outputs[0], 2: tr.outputs[0]}).outputs[0])
+    return m
+
+
 def mat_apple(name="apple"):
     return kit.mat_attr_soft(name, rough=0.3, sss=0.12, sss_scale=1.5, spec=0.5, vary=0.06)
 
@@ -552,15 +653,15 @@ def make_branch(collection=None, location=(0, 0, 0), toward=(1.0, 0.0, 0.15), se
         Ms = frame(path[i], kit.basis_from(out) @ rot("z", rng.uniform(0, 360)))
         geos.append(g.transformed(Ms))
         places += [(kit.apply(Ms, p), Ms[:3, :3] @ d) for p, d in found]
-    foliage = kit.mat_attr_soft(f"{name}.foliage", rough=0.5, translucent=0.3, vary=0.10, spec=0.3, sheen=0.2)
-    objects.append(Geo.merge(geos).to_object(f"{name}.sprays", coll, root, foliage))
+    objects.append(Geo.merge(geos).to_object(f"{name}.sprays", coll, root, mat_foliage(f"{name}.foliage", vary=0.0)))
     return SimpleNamespace(root=root, objects=objects, name=name, tip=kit.apply(M, path[-1]),
                            blossoms=[(kit.apply(M, p), B @ d) for p, d in places])
 
 
 def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", seed=3, height=2000.0, spread=2700.0,
               trunk_radius=150.0, trunk_height=620.0, entrance_height=430.0, entrance_azimuth=-60.0,
-              entrance_radius=9.0, hollow=(15.5, 19.5), detail="far", glow=0.0, canopy=1.0, openness=0.72, blossom=None, leaf=None,
+              entrance_radius=9.0, lip=LIP, fissures=FISSURES, detail="far", detail_centre=(0.0, 0.0), glow=0.0, canopy=1.0, openness=0.72,
+              blossom=None, leaf=None,
               apples=None, petal_fall=None, wind=(1.0, -0.3), ground_z=0.0, name="apple tree"):
     """Build the old apple tree and return a Tree handle.
 
@@ -569,10 +670,13 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
       blossom, leaf, apples and petal_fall (each 0..1) override the season's amounts.
     height, spread: the whole tree and the crown's width; trunk_radius at chest height; trunk_height to the fork.
     entrance_height above the ground; entrance_azimuth (degrees, before yaw; 0 is +X, -90 is -Y) is the side of the
-      trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); hollow: the half width and half height
-      of the collar round it.
+      trunk the entrance is on; entrance_radius (9 units is a 3.6 cm hole); lip: how far the rolled lip round it
+      reaches before the bark's plates begin, in entrance radii sideways and up and down (default LIP). fissures:
+      how many long deep fissures run round the trunk.
     detail: the trunk's mesh: "far", "near", "bee", or (fine step, fine radius, coarse step). It does not change the
-      crown, whose sprays are the light kind at every level (make_branch builds full ones). glow: 0 for a dark hollow, about 1 for
+      crown, whose sprays are the light kind at every level (make_branch builds full ones). detail_centre: where
+      the fine patch of the mesh sits, in units to the right of the entrance and above it (toward the side of the
+      trunk the camera sees). glow: 0 for a dark hollow, about 1 for
       a warm amber glow from inside. canopy: share of the sprays to keep (1 is the full crown). openness: how far the
       crown breaks into separate masses of blossom or leaf with sky and branches between (0 an even dome, 1 only
       the masses).
@@ -594,10 +698,11 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     rs = lambda *key: np.random.default_rng([seed, *key])
 
     # ---- trunk
-    tk = Trunk(rs(1), trunk_radius, trunk_height, entrance_height, entrance_azimuth, entrance_radius, hollow)
+    tk = Trunk(rs(1), trunk_radius, trunk_height, entrance_height, entrance_azimuth, entrance_radius, lip,
+               fissures=fissures)
     fine, fine_radius, coarse = DETAIL[detail] if isinstance(detail, str) else detail
     bark = mat_tree_bark(f"{name}.bark", glow=1.3 * glow)
-    trunk = tk.mesh(fine, fine_radius, coarse).to_object(f"{name}.trunk", coll, root, bark)
+    trunk = tk.mesh(fine, fine_radius, coarse, detail_centre).to_object(f"{name}.trunk", coll, root, bark)
     objects.append(trunk)
     E = tk.entrance_frame()
     entrance = kit.empty(f"{name}.entrance", coll, root, E)
@@ -606,7 +711,7 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     lamp = None
     if glow > 0:
         L = bpy.data.lights.new(f"{name}.glow", "POINT")
-        L.energy, L.color, L.shadow_soft_size = 5e4 * glow * (entrance_radius / 9.0) ** 2, (1.0, 0.62, 0.22), entrance_radius * 0.35
+        L.energy, L.color, L.shadow_soft_size = 2.6e4 * glow * (entrance_radius / 9.0) ** 2, (1.0, 0.62, 0.22), entrance_radius * 0.35
         lamp = kit.add_object(f"{name}.glow", L, coll, root, frame(E[:3, 3] - E[:3, 2] * entrance_radius * 2.2))
         objects.append(lamp)
 
@@ -630,7 +735,7 @@ def make_tree(collection=None, location=(0, 0, 0), yaw=0.0, season="spring", see
     pts, dirs = pts[keep], dirs[keep]
     n = len(pts)
 
-    foliage = kit.mat_attr_soft(f"{name}.foliage", rough=0.5, translucent=0.45, vary=0.10, spec=0.3, sheen=0.2)
+    foliage = mat_foliage(f"{name}.foliage")
     if mix["blossom"] > 0 or mix["leaf"] > 0:
         variants = 6
         # the crown is seen whole or out of focus overhead: light sprays (make_branch gives full ones for a close shot)

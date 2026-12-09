@@ -29,11 +29,11 @@ def build(params):
     gap = g("gap", 2950.0)
     xs = [(i - (len(seasons) - 1) / 2) * gap for i in range(len(seasons))]
     lens = g("lens", 50.0)
-    dist = g("distance", 5200.0 if only else 12200.0)
+    dist = g("distance", 5200.0 if only else 13000.0)
     eye = np.array([0.0, -dist, g("eye", 600.0)])
     target = np.array([0.0, 0.0, g("aim", 930.0)])
     light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", 215.0), sun_elevation=g("sun_elevation", 40.0),
-                  cloud_band=(2.0, 30.0), cloud_seed=g("cloud_seed", 4), exposure=g("exposure", 0.0))
+                  cloud_band=(2.0, 30.0), cloud_seed=g("cloud_seed", 4), exposure=g("exposure", None))
     kit.cycles_quality(diffuse=3, glossy=2, transmission=4, transparent=12, clamp_indirect=5.0)
     view = garden.View(eye, target, lens=lens, aspect=params["width"] / params["height"])
     half = gap * len(seasons) / 2 + 2500.0
