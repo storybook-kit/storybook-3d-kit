@@ -412,9 +412,10 @@ def _in_new_process(stdout=None, **kw):
 def verify(record_path, out=None):
     """Render the shot of the record at `record_path` (the JSON render wrote) again in a new process with the
     record's settings, add the outcome to the record under "verified", write the record back and return it. The
-    second image goes to `out` (default a temporary folder), with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
-    exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
-    written before render could hide anything, and hides nothing.
+    second image goes to `out` (default a temporary folder), with its own record beside it. The objects the record
+    hid are hidden again: their names, used as prefixes, hide exactly the objects the first render's prefixes hid
+    when the build is the same. A record without "hidden" was written before render could hide anything, and hides
+    nothing.
 
     The shot is looked for in the record's git repository, then under the current folder. Raises CannotRun when it
     is not found, when the source files no longer hash to the record's source_sha256 (the record names the commit
