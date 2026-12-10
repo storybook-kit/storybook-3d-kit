@@ -1,9 +1,9 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
-(placed, stretched); finding and adding to a built bee's parts (antenna_loop, pack_pellets), and loose pollen
-(grains); changing a built bee
-(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those keep; and the court round her
-(swarm.court_layout and court_clear on numbers, swarm.court built)."""
+(placed, stretched); finding and adding to a built bee's parts (antenna_loop, pack_pellets), loose pollen (grains)
+and a bee on a flower head (feet_on, dust_on); changing a built bee (bent, bend_tail, lengthen, tail_tip,
+milky_wings, drop_fuzz) and the order those keep; and the court round her (swarm.court_layout and court_clear on
+numbers, swarm.court built)."""
 import inspect
 import math
 import unittest
@@ -484,6 +484,52 @@ class Grains(unittest.TestCase):
         np.testing.assert_array_equal(a.verts, bee.grains(pts, np.random.default_rng(4), (0.03, 0.05)).verts)
         with self.assertRaises(ValueError):
             bee.grains(np.zeros((0, 3)), np.random.default_rng(4), (0.03, 0.05))
+
+
+class OnAFlower(unittest.TestCase):
+    """feet_on and dust_on on a dome z = 1 - 0.1 (x^2 + y^2) sampled every 0.05, and on a ball."""
+    dome = None
+
+    @classmethod
+    def setUpClass(cls):
+        u = np.linspace(-3.0, 3.0, 121)
+        x, y = np.meshgrid(u, u)
+        cls.dome = bee.kit.Geo(np.stack([x, y, 1.0 - 0.1 * (x ** 2 + y ** 2)], -1).reshape(-1, 3))
+
+    def test_each_foot_stands_on_the_surface_under_it(self):
+        S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, (0.3, -1.0, 0.0))
+        feet = {"front": (1.1, -1.2), "mid": (1.6, 0.1), "hind": (1.4, 1.8)}
+        legs = bee.feet_on(self.dome, S, feet, 0.05, 0.04)
+        self.assertEqual(list(legs), ["front.L", "front.R", "mid.L", "mid.R", "hind.L", "hind.R"])
+        for leg, (kind, x, y, lift) in legs.items():
+            which, side = leg.split(".")
+            self.assertEqual(kind, "foot")
+            self.assertEqual((x, y), ((1.0 if side == "L" else -1.0) * feet[which][0], feet[which][1]))
+            p = S[:, 0] * x + S[:, 1] * y
+            under = 1.0 - 0.1 * (p[0] ** 2 + p[1] ** 2)                    # the dome's height under the foot
+            self.assertAlmostEqual(lift, under - 1.0 + 0.05 - 0.02, delta=0.02)
+        some = bee.feet_on(self.dome, S, feet, 0.05, 0.04, legs=("hind.R", "front.L"), press=0.0)
+        self.assertEqual(list(some), ["hind.R", "front.L"])
+        self.assertAlmostEqual(some["front.L"][3], legs["front.L"][3] + 0.02, places=12)
+
+    def test_dust_lies_on_the_crown_off_the_surface(self):
+        ball = bee.kit.uv_sphere(1.0, 48, 24)
+        geo = bee.dust_on(ball, 60, np.random.default_rng(5), (0.03, 0.05), crown=(0.6, 0.9), standoff=0.03)
+        per = len(bee.kit.uv_sphere(1.0, 8, 5).verts)
+        centres = geo.verts.reshape(60, per, 3).mean(1)
+        np.testing.assert_allclose(np.linalg.norm(centres, axis=1), 1.03, atol=0.02)
+        self.assertGreater(centres[:, 2].min(), 0.6 * 1.03 - 0.02)         # none below the crown
+
+    def test_dust_draws_its_places_then_its_grains_from_rng(self):
+        ball = bee.kit.uv_sphere(1.0, 48, 24)
+        rng = np.random.default_rng(6)
+        geo = bee.dust_on(ball, 30, rng, (0.03, 0.05))
+        again = np.random.default_rng(6)
+        r = np.linalg.norm(ball.verts, axis=1)
+        w = bee.smoothstep(0.55, 0.97, ball.verts[:, 2]) * (r > 0.8)
+        pts, nrm, _ = bee.kit.sample_surface(ball, 30, again, weight=w)
+        np.testing.assert_array_equal(geo.verts, bee.grains(pts + nrm * 0.03, again, (0.03, 0.05)).verts)
+        self.assertEqual(rng.random(), again.random())                       # and leaves rng where they leave it
 
 
 class ChangingBuilt(unittest.TestCase):
