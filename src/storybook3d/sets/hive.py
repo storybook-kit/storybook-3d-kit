@@ -981,6 +981,65 @@ def hive_world(ambient="#ff9d3c", strength=0.02, seen="#0d0704"):
     return w
 
 
+def _shaft(entrance):
+    """The dawn shaft's lamp for an entrance (Hollow.entrance): where it stands, outside and a little above the
+    tunnel; the point it aims at, just inside the inner mouth; and its distance from the inner mouth."""
+    e, o, r = np.asarray(entrance["position"]), np.asarray(entrance["out"]), entrance["radius"]
+    away = 6.0 * r
+    to_mouth = away + entrance.get("wall", 0.0)
+    return e + o * to_mouth + np.array([0.0, 0.0, 1.0]) * 0.25 * away, e - o * 2.0 * r, to_mouth
+
+
+def shaft_beam(entrance, length, strength, color, eye, collection=None, name="hive.beam"):
+    """The dawn shaft made visible without a volume, for hive_light(haze=0): one see-through, faintly glowing sheet
+    that holds the axis of the shaft's cone (_shaft) and is turned square to the line of sight from `eye`, as wide
+    as the cone at every point along it. Its glow at a point is what a line of sight through an evenly glowing cone
+    would gather there: most along the axis, none at the edge; it comes up over the first tenth of its `length`
+    (units from the inner mouth of the entrance) and fades out toward the end. strength: as hive_light's haze. Seen
+    by the camera only; it casts no shadow. The object and its material are named `name`."""
+    src, inside, to_mouth = _shaft(entrance)
+    r = entrance["radius"]
+    axis = unit(inside - src)
+    z0, z1 = to_mouth, to_mouth + length
+    side = unit(np.cross(axis, src + axis * (z0 + z1) / 2 - np.asarray(eye, np.float64)))
+    m, N = kit.material(name)
+    xyz = N.new("ShaderNodeSeparateXYZ", inputs={0: N.new("ShaderNodeTexCoord").outputs["Object"]})
+    z = xyz.outputs["Z"]
+    wide = N.math("MULTIPLY", z, r / to_mouth)                                  # the cone's radius here
+    rho = N.math("DIVIDE", N.math("ABSOLUTE", xyz.outputs["X"]), wide)
+    chord = N.math("SQRT", N.math("MAXIMUM", N.math("SUBTRACT", 1.0, N.math("MULTIPLY", rho, rho)), 0.0))
+    fade = N.math("MULTIPLY", N.math("SUBTRACT", 1.0, N.smooth(z, z0, z1)), N.smooth(z, z0, z0 + 0.1 * length))
+    k = N.math("MULTIPLY", N.math("MULTIPLY", fade, chord), N.math("MULTIPLY", wide, strength * 0.017))
+    glow = N.new("ShaderNodeEmission", inputs={"Color": (*color, 1.0), "Strength": k})
+    film = N.new("ShaderNodeAddShader", inputs={0: glow.outputs[0], 1: N.new("ShaderNodeBsdfTransparent").outputs[0]})
+    N.set(N.new("ShaderNodeOutputMaterial"), "Surface", film.outputs[0])
+    zs = np.linspace(z0, z1, 2)
+    verts = np.array([[sx * zz * r / to_mouth, 0.0, zz] for zz in zs for sx in (-1.0, 1.0)])
+    ob = Geo(verts, [[0, 1, 3, 2]]).to_object(name, collection, material=m, smooth=False,
+                                              matrix=kit.frame(src, np.stack([side, np.cross(axis, side), axis], 1)))
+    ob.visible_shadow = ob.visible_diffuse = ob.visible_glossy = ob.visible_transmission = False
+    return ob
+
+
+def shaft_motes(entrance, length, count, seed=0, collection=None, name="hive.mote"):
+    """Motes of dust in the dawn shaft: `count` tiny pale grains inside the shaft's cone (_shaft; hive_light's shaft
+    lamp lights them), from just inside the entrance out to `length` units, more of them near the axis. The grain
+    (a hidden source, and its material) is named `name`, the instancer `name` + 's'; it casts no shadow."""
+    rng = np.random.default_rng([seed, 55])
+    src, inside, to_mouth = _shaft(entrance)
+    r = entrance["radius"]
+    axis = unit(inside - src)
+    z = to_mouth + 2.0 * r + (length - 2.0 * r) * rng.random(count) ** 0.8
+    rho = 0.85 * rng.random(count) ** 0.75 * z * r / to_mouth
+    a = rng.uniform(0.0, 2.0 * np.pi, count)
+    pts = kit.apply(kit.frame(src, kit.basis_from(axis)), np.stack([rho * np.cos(a), rho * np.sin(a), z], 1))
+    grain = kit.uv_sphere(1.0, 8, 5).to_object(name, collection, material=kit.mat_soft(name, "#fff1d8", rough=0.7))
+    kit.hide_source(grain)
+    ob = kit.scatter(f"{name}s", grain, pts, np.zeros((count, 3)), rng.uniform(0.07, 0.17, count), collection)
+    ob.visible_shadow = False
+    return ob
+
+
 def _haze(origin, direction, to_mouth, radius, length, color, strength, collection=None):
     """The dawn beam made visible: a cone of faintly glowing air from the entrance into the hollow, brightest along
     its axis and fading with distance (an emission volume: no noise, and it casts no shadow)."""
@@ -1021,7 +1080,8 @@ def hive_light(preset="glow", target=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), r
     Lamps made, by name: 'hive.key' (soft, above and to one side), 'hive.fill' (low, from the other side, no
     highlights), 'hive.back' (behind the comb: the wax lights up from inside and bees get a rim), and for dawn
     'hive.shaft' (through the tunnel), 'hive.spill' (daylight scattered in from the mouth), 'hive.bark' (on the
-    trunk outside) and the glowing beam 'hive.haze' (haze=0 leaves it out, beam=its length in units).
+    trunk outside) and the glowing beam 'hive.haze' (haze=0 leaves it out, beam=its length in units; shaft_beam
+    and shaft_motes draw the beam without a volume, and dust in it).
     Also sets the world (hive_world) and the comb glow. Returns {name: lamp}.
     """
     L = {**LIGHT[preset], **overrides}
@@ -1048,7 +1108,7 @@ def hive_light(preset="glow", target=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), r
     if entrance is not None and L["shaft"]:
         e, o, r = np.asarray(entrance["position"]), np.asarray(entrance["out"]), entrance["radius"]
         away = 6.0 * r
-        src = e + o * (away + entrance.get("wall", 0.0)) + up * 0.25 * away
+        src, inside, to_mouth = _shaft(entrance)
         lamp = bpy.data.lights.new("hive.shaft", "SPOT")
         lamp.energy = STUDIO * (away * 2.2) ** 2 * 10.0 * L["shaft"] * level
         lamp.color = L["shaft_color"]
@@ -1056,10 +1116,10 @@ def hive_light(preset="glow", target=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), r
         lamp.shadow_soft_size = r * 0.35
         ob = kit.add_object("hive.shaft", lamp, collection)
         ob.location = tuple(src)
-        kit.aim(ob, tuple(e - o * 2.0 * r))
+        kit.aim(ob, tuple(inside))
         out["shaft"] = ob
         if L["haze"]:
-            out["haze"] = _haze(src, unit(e - o * 2.0 * r - src), away + entrance.get("wall", 0.0), r, beam or reach * 0.6,
+            out["haze"] = _haze(src, unit(inside - src), to_mouth, r, beam or reach * 0.6,
                                 L["shaft_color"], L["haze"] * L["shaft"] * level, collection)
         if L["spill"]:              # daylight scattered in from the mouth: it rakes the wall and the nearest comb
             sp = bpy.data.lights.new("hive.spill", "POINT")

@@ -1,5 +1,6 @@
 """sets.hive: the comb face as a raster (Face), the thinned wax (thinned on small arrays, thin_sheet on a built
-sheet), a sheet's contents on one face only, the state maps stores_map and laying_map, soften_wood, wax_join."""
+sheet), a sheet's contents on one face only, the state maps stores_map and laying_map, soften_wood, wax_join, and the dawn
+shaft drawn without a volume (shaft_beam, shaft_motes) where hive_light's shaft lamp shines."""
 import unittest
 
 import bpy
@@ -193,6 +194,44 @@ class Wood(unittest.TestCase):
         self.assertLess(co[:, 0].max(), 8.0 + 4.0)
         self.assertEqual(sorted(a.name for a in ob.data.attributes if a.name in ("age", "deep", "rnd")),
                          ["age", "deep", "rnd"])
+
+
+
+class Shaft(unittest.TestCase):
+    ENTRANCE = dict(position=(-40.0, 10.0, 60.0), out=(-0.8, -0.6, 0.0), side=(-1.0, 0.0, 0.0), radius=4.0, wall=20.0)
+
+    def axis(self):
+        e, o, r = (np.array(self.ENTRANCE[k], np.float64) for k in ("position", "out", "radius"))
+        src = e + o * (6.0 * r + 20.0) + np.array([0.0, 0.0, 0.25 * 6.0 * r])
+        return src, (e - o * 2.0 * r - src) / np.linalg.norm(e - o * 2.0 * r - src), 6.0 * r + 20.0
+
+    def test_the_lamp_beam_and_motes_share_the_shaft(self):
+        lamps = hive.hive_light("dawn", entrance=self.ENTRANCE, haze=0.0, bark=0.0, spill=0.0, key=0.0, fill=0.0,
+                                back=0.0)
+        bpy.context.view_layer.update()
+        src, axis, to_mouth = self.axis()
+        lamp = np.array(lamps["shaft"].matrix_world)
+        np.testing.assert_allclose(lamp[:3, 3], src, atol=1e-4)
+        np.testing.assert_allclose(-lamp[:3, 2], axis, atol=1e-5)               # a spot shines down its -Z
+        eye = np.array([0.0, -200.0, 40.0])
+        beam = hive.shaft_beam(self.ENTRANCE, 30.0, 1.0, (1.0, 0.8, 0.6), eye, name="shaft-test.beam")
+        self.assertEqual((beam.name, beam.data.materials[0].name), ("shaft-test.beam", "shaft-test.beam"))
+        self.assertEqual([beam.visible_camera, beam.visible_shadow, beam.visible_diffuse], [True, False, False])
+        bpy.context.view_layer.update()
+        M = np.array(beam.matrix_world)
+        np.testing.assert_allclose(M[:3, 2], axis, atol=1e-6)
+        along = M[:3, 3] + M[:3, 2] * (to_mouth + 15.0)
+        self.assertAlmostEqual(float(M[:3, 0] @ (along - eye)), 0.0, places=4)       # square to the line of sight
+        motes = hive.shaft_motes(self.ENTRANCE, 30.0, 50, seed=2, name="shaft-test.mote")
+        self.assertEqual(motes.name, "shaft-test.motes")
+        self.assertTrue(bpy.data.objects["shaft-test.mote"].hide_render)
+        co = np.empty(50 * 3, np.float32)
+        motes.data.vertices.foreach_get("co", co)
+        q = co.reshape(-1, 3) - src
+        z = q @ axis
+        rho = np.linalg.norm(q - z[:, None] * axis, axis=1)
+        self.assertTrue(((z >= to_mouth) & (z <= to_mouth + 30.0)).all())
+        self.assertTrue((rho <= 0.85 * z * 4.0 / to_mouth + 1e-4).all())
 
 
 if __name__ == "__main__":
