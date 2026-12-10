@@ -145,6 +145,8 @@ is calm when at least 95 % of each page's words band is open.
 ground, and the depth at which an object of a given size spans a given number of pixels. `frame.Level` is a level
 camera as plain numbers (the eye, a lens or field of view, the horizon's row and the vanishing point's column), so a
 page can place everything by pixel and depth before it builds, then make the scene camera from the same numbers.
+`Level.stand_in` says where and at what scale to build a figure nearer (or farther) on its own line of sight so that
+it draws the same, and `Level.lens_radius` and `Level.depth_at_blur` set the lens by how soft the far distance is.
 
 ## The sample cast
 

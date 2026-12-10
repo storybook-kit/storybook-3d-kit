@@ -6,7 +6,9 @@ camera, on pixel (2300, 900)" and keep that true whatever the lens. Pixels are o
 frame `layout.check()` reports in. The camera must use a horizontal sensor fit (`core.camera` sets it).
 
 `Level` plans a level camera as plain numbers before anything is built: a page gives each figure a pixel and a
-depth (or a size in pixels), solves where it stands from them, and makes the scene camera from the same numbers.
+depth (or a size in pixels), solves where it stands from them, and makes the scene camera from the same numbers. A
+figure can be built at another depth on its own line of sight, scaled to draw the same (`stand_in`), and the lens
+set by how soft the far distance is to be (`lens_radius`, `depth_at_blur`).
 """
 import math
 
@@ -156,6 +158,25 @@ class Level:
         x, y, z = np.broadcast_arrays(self.column(px, depth), self.eye[1] + np.asarray(depth, np.float64),
                                       self.row(py, depth))
         return np.stack([x, y, z], -1)
+
+    def stand_in(self, px, py, ppu, depth):
+        """Where and at what scale to build a thing that is to look `ppu` pixels to the unit on pixel (px, py), at
+        `depth` instead of its true depth k / ppu: a thing scaled about the eye draws the same picture, so built
+        nearer and smaller in proportion it reads as itself, only sharper under a lens focused nearer (or built
+        farther and larger, softer). Returns (the point at `depth` on the pixel, the scale, depth * ppu / k)."""
+        return self.point(px, py, depth), depth * ppu / self.k
+
+    def lens_radius(self, focus, far):
+        """The lens radius, in scene units, that with the focus at depth `focus` draws the far distance `far` pixels
+        soft (core.depth_of_field takes it)."""
+        return far * focus / (2.0 * self.k)
+
+    def depth_at_blur(self, focus, far, blur):
+        """The depth beyond `focus` at which a lens focused there, with the far distance `far` pixels soft
+        (lens_radius), draws a thing `blur` pixels soft. Raises ValueError unless 0 <= blur < far."""
+        if not 0.0 <= blur < far:
+            raise ValueError(f"depth_at_blur: blur {blur} must be at least 0 and less than the far distance's {far}")
+        return focus / (1.0 - blur / far)
 
     def on_ground(self, px, depth, z=0.0):
         """The point at height z (the ground by default), `depth` ahead, in canvas column px."""

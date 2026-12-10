@@ -9,7 +9,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | Path | Holds |
 |---|---|
 | `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets; `height_on`, the top of a Geo over a point), hair curves, instancing, shader-node helpers, materials (`mat_clear_glass`: a lens or an eye's dome that bends the camera's rays, lets light and shadow through, and keeps as much of a mirror as asked), lights, cameras, worlds, quality settings; helpers for built things (`mesh_points`, `with_children`, `swell`) |
-| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
+| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`; `stand_in`, where and at what scale to build a thing nearer or farther on its own line of sight so that it draws the same; `lens_radius` and `depth_at_blur`, the lens set by how soft the far distance is) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights, and each image a node uses by its pixels, size, channels, colour space and file path); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |

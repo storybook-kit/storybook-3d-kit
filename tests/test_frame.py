@@ -1,5 +1,6 @@
 """Camera mapping: storybook3d.frame and storybook3d.layout agree with each other and with Blender's projection,
-including lens shift; frame.Level agrees with itself and with the camera it builds."""
+including lens shift; frame.Level agrees with itself and with the camera it builds, its stand-ins draw what the thing
+would, and its lens radius and depths agree with a thin lens's blur."""
 import math
 import unittest
 
@@ -97,6 +98,35 @@ class LevelCamera(unittest.TestCase):
         np.testing.assert_allclose(za, want[:, 2], rtol=1e-6)
         np.testing.assert_allclose(frame.to_world(2450.0, 1004.0, 18.0), self.view.point(2450.0, 1004.0, 18.0),
                                    atol=1e-4)
+
+    def test_a_stand_in_draws_the_same_picture(self):
+        v = self.view
+        p, s = v.stand_in(2450.0, 1004.0, 40.0, 300.0)
+        np.testing.assert_allclose(p, v.point(2450.0, 1004.0, 300.0))
+        self.assertAlmostEqual(s, 300.0 / v.depth(40.0), places=12)
+        self.assertAlmostEqual(v.ppu(300.0) * s, 40.0, places=9)                    # a unit, built s long, spans 40 px
+        true = v.point(2450.0, 1004.0, v.depth(40.0))
+        offsets = np.random.default_rng(3).uniform(-5.0, 5.0, (20, 3))              # a thing's points about its centre
+        np.testing.assert_allclose(v.pixel(p + offsets * s)[0], v.pixel(true + offsets)[0], atol=1e-9)
+        far, s_far = v.stand_in(2450.0, 1004.0, 40.0, 2 * v.depth(40.0))           # or farther and larger
+        self.assertAlmostEqual(s_far, 2.0, places=12)
+        np.testing.assert_allclose(v.pixel(far)[0], (2450.0, 1004.0), atol=1e-9)
+
+    def test_the_lens_by_how_soft_the_far_distance_is(self):
+        v, focus, far = self.view, 50.0, 24.0
+        radius = v.lens_radius(focus, far)
+
+        def blur(depth):                                                            # a thin lens's blur, in pixels
+            return 2.0 * radius * v.k * abs(1.0 / focus - 1.0 / depth)
+        self.assertAlmostEqual(blur(1e12), far, places=6)
+        self.assertAlmostEqual(blur(focus), 0.0, places=12)
+        for b in (0.0, 2.0, 12.0):
+            d = v.depth_at_blur(focus, far, b)
+            self.assertGreaterEqual(d, focus)
+            self.assertAlmostEqual(blur(d), b, places=9)
+        for b in (-1.0, far, 30.0):
+            with self.assertRaisesRegex(ValueError, "^depth_at_blur: "):
+                v.depth_at_blur(focus, far, b)
 
 
 if __name__ == "__main__":
