@@ -22,10 +22,10 @@ character, place and story in this repository is invented.
 - **Randomness:** only `numpy.random.default_rng(seed)` with explicit seeds; no `hash()`, no `random` module, no
   clock.
 - **Record:** each render writes a JSON record beside the PNG. It holds the sha256 of the file and of its pixels, a
-  deep hash of the built scene (`storybook3d.scenehash`: topology order, attributes, node trees, lights), the shot's
-  path inside its repository with the commit and a hash of every source file it imported, every setting that
-  affects the pixels (with the view transform, look and exposure the shot chose), the versions, and the command that
-  wrote it (`cli`). It holds no absolute paths.
+  deep hash of the built scene (`storybook3d.scenehash`: topology order, attributes, node trees, lights, and the
+  pixels of every image a node uses), the shot's path inside its repository with the commit and a hash of every
+  source file it imported, every setting that affects the pixels (with the view transform, look and exposure the
+  shot chose), the versions, and the command that wrote it (`cli`). It holds no absolute paths.
 - **Proof:** `storybook3d verify <record>` renders the record's shot again in a fresh process and compares both the
   scene hash and the image. `storybook3d repeat <shot>` renders a shot small in several fresh processes and checks
   they agree: a scene can give two pictures in two processes, so one verify can pass by luck.

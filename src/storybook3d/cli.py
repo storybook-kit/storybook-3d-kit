@@ -8,8 +8,8 @@
         [--set key=value ...] [--out-dir <dir>]
 
 render builds the shot in an empty Blender scene, hashes the build deeply (storybook3d.scenehash: topology order,
-attributes, node trees, lights), renders it with Cycles on the CPU, re-encodes the image without metadata
-(storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
+attributes, node trees, lights, image pixels), renders it with Cycles on the CPU, re-encodes the image without
+metadata (storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
 shot by its path inside its git repository, with the commit, a hash of every source file it used, the versions and
 every setting that affects the pixels; it holds no absolute paths.
 
