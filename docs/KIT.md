@@ -62,10 +62,12 @@ frame, standard deviation 9, neighbourhood range 14, busy cells grown by 40 px, 
 x 1390–1610) and reports the open share of each page's words band; a spread is ready when both pages are at least
 95 % open.
 
-`tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an
-untracked `.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
-`build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and `picture_problems(W, H)` (see
-`cli.py`). The record (`page.json`) holds the command that wrote it, the shot's repository-relative path, commit, a
-hash of every source file used, all settings (with the view transform, look and exposure the shot chose), the
-versions, the layout check with the shot's picture problems, the objects hidden from the render (`hidden`, empty
-unless a caller of `cli.render` hid some), and both image hashes; it holds no absolute paths.
+`tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an untracked
+`.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
+`build(params)` (`params` holds the `--set key=value` values: JSON when a value starts with `{` or `[`, else a
+number, `true`, `false`, `none` or a string), and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and
+`picture_problems(W, H)` (see `cli.py`). The record (`page.json`) holds the command that wrote it, the shot's
+repository-relative path, commit, a hash of every source file used, all settings (with the view transform, look and
+exposure the shot chose), the versions, the layout check with the shot's picture problems, the objects hidden from
+the render (`hidden`, empty unless a caller of `cli.render` hid some), and both image hashes; it holds no absolute
+paths.

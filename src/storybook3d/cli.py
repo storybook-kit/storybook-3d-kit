@@ -50,7 +50,9 @@ A shot module defines build(params) and may define:
   key_objects() -> {label: object or [objects]}   checked against the fold strip, the words band and the edges
   picture_problems(W, H) -> [str]   the shot's own checks of the built picture on a W x H canvas; render and build
                              print them ("picture: ...") and record them with the layout problems
-params holds the --set values plus width, height and samples.
+params holds the --set values plus width, height and samples. A --set value that starts with { or [ is JSON (a dict
+or a list; one that does not parse stops the command, naming the key); otherwise it is an int, a float, true, false,
+none, or else the string as given. The record keeps the parsed values under source.shot_params.
 """
 import argparse
 import hashlib
@@ -70,12 +72,46 @@ DENOISER = "OpenImageDenoise CPU, fast prefilter, albedo+normal"
 
 
 def _value(s):
+    """A --set value: JSON when it starts with { or [ (a dict or a list), else an int, a float, true, false or none,
+    else the string as given. Raises json.JSONDecodeError for a { or [ that is not JSON."""
+    if s[:1] in ("{", "["):
+        return json.loads(s)
     for cast in (int, float):
         try:
             return cast(s)
         except ValueError:
             pass
     return {"true": True, "false": False, "none": None}.get(s.lower(), s)
+
+
+def _params(sets):
+    """The shot parameters from "key=value" strings, as --set gives them, each value parsed by _value. Raises
+    ValueError naming the key when a value is not what it claims to be (JSON that does not parse)."""
+    params = {}
+    for kv in sets:
+        key, eq, raw = kv.partition("=")
+        if not eq:
+            raise ValueError(f"--set {kv!r}: write it as key=value")
+        try:
+            params[key] = _value(raw)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"--set {key}: a value that starts with {raw[0]} is read as JSON, and {raw!r} is not "
+                             f"JSON ({e.msg} at character {e.pos})") from None
+    return params
+
+
+def _set_arg(kv):
+    """argparse's check of one --set, so a bad value stops the command before it builds, naming the key."""
+    try:
+        _params([kv])
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+    return kv
+
+
+def _set_strings(params):
+    """The --set strings that give `params` back through _params: dicts and lists as JSON, the rest as text."""
+    return [f"{k}={json.dumps(v) if isinstance(v, (dict, list)) else v}" for k, v in params.items()]
 
 
 def _git(cwd, *args):
@@ -181,6 +217,7 @@ def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
 
     from . import scenehash
 
+    params = _params(sets)                                          # a bad --set stops here, before anything is built
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -190,7 +227,6 @@ def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
     W, H = getattr(mod, "SIZE", (3200, 1600))
     W, H = width or W, height or H
     samples = samples or getattr(mod, "SAMPLES", 64)
-    params = {k: _value(v) for k, v in (s.split("=", 1) for s in sets)}
     params.update(width=W, height=H, samples=samples)
 
     scene.render.resolution_x, scene.render.resolution_y = W, H   # so a shot can compose in pixels while it builds
@@ -400,7 +436,7 @@ def verify(record_path, out=None):
                            crop=s.get("crop") or None, samples=s["samples"],
                            adaptive_threshold=s["adaptive_threshold"], threads=s["threads"], seed=s["seed"],
                            denoise=bool(s.get("denoiser")),
-                           sets=[f"{k}={v}" for k, v in src.get("shot_params", {}).items()],
+                           sets=_set_strings(src.get("shot_params", {})),
                            hide=rec.get("hidden", []))
     if code != 0:
         raise CannotRun()                                           # the render has printed why
@@ -524,7 +560,7 @@ def add_render_args(parser):
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-denoise", action="store_true")
-    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
     return parser
 
 
@@ -545,7 +581,7 @@ def main(argv=None):
     b.add_argument("--width", type=int)
     b.add_argument("--height", type=int)
     b.add_argument("--samples", type=int, help="as given to render, for a shot that reads them while building")
-    b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
     v = sub.add_parser("verify", help="render a record's shot again and compare the hashes")
     v.add_argument("record")
     v.add_argument("--out", help="where to write the second image (default: a temporary folder)")
@@ -556,7 +592,7 @@ def main(argv=None):
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
     p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder); run<N>.png and "
                    "run<N>.json already in it are replaced")
     a = ap.parse_args(argv)

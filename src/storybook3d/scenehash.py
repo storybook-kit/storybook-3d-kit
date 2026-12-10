@@ -186,11 +186,11 @@ def scene_digest(scene=None):
 def main(argv=None):
     import argparse
 
-    from .cli import _value as cli_value, load_shot
+    from .cli import _params, _set_arg, load_shot
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("shot")
-    ap.add_argument("--set", action="append", default=[])
+    ap.add_argument("--set", action="append", default=[], type=_set_arg)
     ap.add_argument("--width", type=int)
     ap.add_argument("--height", type=int)
     ap.add_argument("--parts", help="write every part's hash here as JSON, to diff two builds")
@@ -200,7 +200,7 @@ def main(argv=None):
     W, H = getattr(mod, "SIZE", (3200, 1600))
     W, H = a.width or W, a.height or H
     bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = W, H
-    params = {k: cli_value(v) for k, v in (s.split("=", 1) for s in a.set)}
+    params = _params(a.set)
     params.update(width=W, height=H, samples=getattr(mod, "SAMPLES", 64))
     mod.build(params)
     digest, parts = scene_digest()

@@ -69,7 +69,7 @@ Options:
 | `--samples N`, `--adaptive-threshold T` | Cycles sampling (default the shot's `SAMPLES` and `ADAPTIVE_THRESHOLD`) |
 | `--threads N`, `--seed N` | CPU threads (default 8) and the sampling seed (default 0) |
 | `--no-denoise` | skip Open Image Denoise (about 2 GB less memory at 3200 x 1600) |
-| `--set key=value` | a shot parameter (repeatable) |
+| `--set key=value` | a shot parameter (repeatable): JSON when the value starts with `{` or `[`, else a number, `true`, `false`, `none` or a string |
 
 `storybook3d verify` exits 0 when the image is byte-identical, 1 when it differs and 2 when it cannot run (for
 example when the source files no longer match the record). `storybook3d repeat` (`--runs 5 --scale 0.25 --samples 8`,
@@ -119,8 +119,9 @@ optionally:
 | `key_objects()` | `{label: object}`, checked against the fold strip, the words band and the edges |
 | `picture_problems(W, H)` | the shot's own checks of the built picture on a W x H canvas, as a list of problems; `render` and `build` print them (`picture: ...`) and record them with the layout problems |
 
-`params` holds the `--set` values. `examples/` has small shots that each show one part of the kit, and
-`tests/shots/tiny.py` is the smallest complete one.
+`params` holds the `--set` values as parsed (a JSON dict or list, a number, `true`, `false`, `None` or a string), plus
+`width`, `height` and `samples`; the record keeps the `--set` ones as `shot_params`. `examples/` has small shots that
+each show one part of the kit, and `tests/shots/tiny.py` is the smallest complete one.
 
 ## Picture-book pages
 

@@ -2,8 +2,10 @@
 the scene builds to the same deep hash twice, renders with a complete record, and `storybook3d verify` reproduces
 the image byte for byte."""
 import argparse
+import contextlib
 import hashlib
 import inspect
+import io
 import json
 import os
 import re
@@ -278,6 +280,46 @@ class RenderArgs(unittest.TestCase):
         self.assertEqual(ours, theirs)
         self.assertEqual((ours["scale"], ours["threads"], ours["seed"], ours["denoise"], ours["sets"]),
                          (1.0, 8, 0, True, []))
+
+
+class SetValues(unittest.TestCase):
+    """--set takes JSON for a value that starts with { or [, and scalars as before."""
+
+    def test_values(self):
+        self.assertEqual(cli._params(['colors={"sky": "#a0c4e8", "steps": [1, 2]}', 'path=[[0, 0], [1, 2.5]]',
+                                      "n=3", "f=0.25", "on=true", "off=none", "word=bee", "mid=a{b}c", "idx=x[1]"]),
+                         {"colors": {"sky": "#a0c4e8", "steps": [1, 2]}, "path": [[0, 0], [1, 2.5]], "n": 3,
+                          "f": 0.25, "on": True, "off": None, "word": "bee", "mid": "a{b}c", "idx": "x[1]"})
+
+    def test_invalid_json_names_the_key(self):
+        for kv in ('colors={"sky": "#a0c4e8",}', "path=[[0, 0], [1, 2"):
+            with self.subTest(kv), self.assertRaisesRegex(ValueError, rf"^--set {kv.split('=')[0]}: .* is not JSON"):
+                cli._params([kv])
+        with self.assertRaisesRegex(ValueError, "key=value"):
+            cli._params(["colors"])
+
+    def test_the_command_stops_before_it_builds(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            cli.main(["build", SHOT, "--set", "colors={sky: blue}"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("argument --set: --set colors: a value that starts with { is read as JSON", err.getvalue())
+
+    def test_values_go_back_to_the_same_strings(self):
+        params = cli._params(['d={"a": [1, {"b": null}]}', "l=[true, 0.1]", "f=1e-05", "t=false", "s=a{b}"])
+        self.assertEqual(cli._params(cli._set_strings(params)), params)
+
+    def test_the_record_keeps_them_and_verify_gives_them_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "tiny.png"
+            p = run(BIN / "storybook3d", "render", SHOT, "--out", str(out), "--threads", "2",
+                    "--set", 'extra={"a": [1, 2]}', "--set", 'tags=[1, "x"]', "--set", "note=a{b}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            rec = json.loads(out.with_suffix(".json").read_text())
+            self.assertEqual(rec["source"]["shot_params"], {"extra": {"a": [1, 2]}, "tags": [1, "x"], "note": "a{b}"})
+            p = run(BIN / "storybook3d", "verify", str(out.with_suffix(".json")))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("IDENTICAL", p.stdout)
 
 
 if __name__ == "__main__":
