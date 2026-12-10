@@ -88,11 +88,11 @@ build, so `tools/deliver.py` refuses a page that has any.
 
 The four commands are also functions in `storybook3d.cli`, for a command built on this one. Each takes a shot (verify
 the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its
-record and returns the record, `build(shot, ...)` returns the report `storybook3d build` prints,
-`verify(record_path, out=None)` returns the record with its `verified` entry, and `repeat(shot, ...)` returns each
-different result with the runs that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
-run that failed), which each command reports with exit code 2; `main()` is a thin wrapper that prints and exits as
-the commands do.
+record and returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record_path,
+out=None)` returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the
+runs that gave it. They raise `CannotRun` when they cannot do their work (no camera, a malformed `--set` value, a shot
+not found, changed sources, a run that failed), which each command reports with exit code 2; `main()` is a thin wrapper
+that prints and exits as the commands do.
 
 - `render(..., cli="storybook3d", versions=None)`: the command name the record gives, and the caller's own packages
   to record beside storybook3d.
