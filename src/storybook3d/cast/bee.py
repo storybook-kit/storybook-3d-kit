@@ -90,7 +90,8 @@ KINDS = {
     # seeded variation of size, hue, value and fuzz. vein_width: thickness factor of the wing veins (not the edge
     # vein); vein_color and vein_alpha their colour and how much of it is there (1 opaque; a close look at a wing
     # wants about 0.7 width, a warm brown and 0.4); rim_alpha, when given, draws the edge vein apart at its own
-    # alpha (a little above vein_alpha keeps the outline). The defaults are the near-black opaque veins.
+    # alpha (a little above vein_alpha keeps the outline). The defaults are the near-black opaque veins. A crowd bee
+    # (lod 2) takes vein_width and vein_color and leaves the two alphas out: its veins are a pixel or less.
     "clover": dict(curl=True, fuzz_bright=0.04),
     "marigold": dict(wear=1.0, bald=1.0, fuzz_len=0.9, fuzz_bright=-0.07, hue=0.25, value=0.96),
     "queen": dict(queen=1.0, size=1.13, hue=0.35),
@@ -239,7 +240,8 @@ def design_for(kind, seed=7, **over):
     """The design numbers of a kind; a worker's vary with the seed. `over` replaces any of them after that
     variation, so a number given is the number used. vary belongs to the kind (a bee that varies is a "worker");
     curl_radius needs a kind that curls, or curl=True; curl_radius, antenna_width and vein_width must be above 0;
-    vein_alpha and rim_alpha (when given) lie in (0, 1]; vein_color is a "#rrggbb" colour."""
+    vein_alpha and rim_alpha (when given) lie in (0, 1]; vein_color is a "#rrggbb" colour. A crowd bee (lod 2)
+    ignores vein_alpha and rim_alpha."""
     unknown = sorted(set(over) - set(DESIGN))
     if unknown:
         raise ValueError(f"unknown design numbers {unknown}; known: {sorted(DESIGN)}")
@@ -256,15 +258,24 @@ def design_for(kind, seed=7, **over):
     for k in ("curl_radius", "antenna_width", "vein_width"):
         if not d[k] > 0:
             raise ValueError(f"{k} must be above 0, not {d[k]}")
-    for k in ("vein_alpha", "rim_alpha"):
-        if d[k] is not None and not 0.0 < d[k] <= 1.0:
-            raise ValueError(f"{k} must lie in (0, 1], not {d[k]}")
-    if d["vein_alpha"] is None:
-        raise ValueError("vein_alpha must lie in (0, 1], not None")
-    c = d["vein_color"]
-    if not (isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(h in "0123456789abcdefABCDEF" for h in c[1:])):
-        raise ValueError(f'vein_color must be a "#rrggbb" colour, not {c!r}')
+    _check_alpha("vein_alpha", d["vein_alpha"])
+    _check_alpha("rim_alpha", d["rim_alpha"], optional=True)
+    if not _is_hex(d["vein_color"]):
+        raise ValueError(f'vein_color must be a "#rrggbb" colour, not {d["vein_color"]!r}')
     return d
+
+
+def _check_alpha(name, value, optional=False):
+    """An alpha design number lies in (0, 1]; an optional one may also be None."""
+    if value is None and optional:
+        return
+    if value is None or not 0.0 < value <= 1.0:
+        raise ValueError(f"{name} must lie in (0, 1], not {value}")
+
+
+def _is_hex(c):
+    """Whether c is a "#rrggbb" colour, the form core.lin reads."""
+    return isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(h in "0123456789abcdefABCDEF" for h in c[1:])
 
 
 def _resolve(pose_spec, expr_spec, design, seed):

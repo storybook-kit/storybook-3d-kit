@@ -195,11 +195,11 @@ class WingVeins(unittest.TestCase):
             self.assertLessEqual(spread_b, spread_a)
             self.assertFalse(np.allclose(a.verts, b.verts))
 
-    def _build(self, design):
+    def _build(self, design, lod=1, name="VeinTest"):
         import bpy
         coll = bpy.data.collections.new("vein-test")
         bpy.context.scene.collection.children.link(coll)
-        root = bee.make_bee(coll, "clover", "stand", lod=1, name="VeinTest", design=design)
+        root = bee.make_bee(coll, "clover", "stand", lod=lod, name=name, design=design)
         names = {o.name for o in coll.all_objects}
         mats = {o.name: o.active_material for o in coll.all_objects if ".veins." in o.name or ".rim." in o.name}
         return coll, root, names, mats
@@ -218,6 +218,30 @@ class WingVeins(unittest.TestCase):
             self.assertTrue(all(m.name == "VeinTest.vein" for m in mats.values()))
         finally:
             self._drop(coll)
+
+    def test_a_crowd_bee_takes_the_vein_colour_and_width(self):
+        import bpy
+        from storybook3d.core import lin3
+        built = {}
+        for label, design in (("plain", None), ("drawn", {"vein_color": "#ff0000", "vein_width": 0.5})):
+            coll, root, names, mats = self._build(design, lod=2, name=f"VeinCrowd.{label}")
+            try:
+                me = bpy.data.objects[f"VeinCrowd.{label}.body"].data
+                col = np.empty(len(me.vertices) * 4, np.float32)
+                me.attributes["col"].data.foreach_get("color", col)
+                co = np.empty(len(me.vertices) * 3)
+                me.vertices.foreach_get("co", co)
+                built[label] = (col.reshape(-1, 4)[:, :3], co.reshape(-1, 3))
+            finally:
+                self._drop(coll)
+        red = np.all(np.isclose(built["drawn"][0], lin3("#ff0000"), atol=1e-4), axis=1)
+        self.assertGreater(red.sum(), 0)
+        self.assertFalse(np.all(np.isclose(built["plain"][0], lin3("#ff0000"), atol=1e-4), axis=1).any())
+        plain_co, drawn_co = built["plain"][1], built["drawn"][1]
+        self.assertEqual(plain_co.shape, drawn_co.shape)
+        moved = ~np.all(np.isclose(plain_co, drawn_co), axis=1)
+        self.assertGreater(moved.sum(), 0)
+        self.assertFalse((moved & ~red).any())                    # only veins moved (the rim, also red, did not)
 
     def test_drawn_veins_and_a_rim_apart(self):
         coll, root, names, mats = self._build({"vein_width": 0.7, "vein_color": "#7a4a20", "vein_alpha": 0.4,
