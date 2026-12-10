@@ -22,10 +22,10 @@ character, place and story in this repository is invented.
 - **Randomness:** only `numpy.random.default_rng(seed)` with explicit seeds; no `hash()`, no `random` module, no
   clock.
 - **Record:** each render writes a JSON record beside the PNG. It holds the sha256 of the file and of its pixels, a
-  deep hash of the built scene (`storybook3d.scenehash`: topology order, attributes, node trees, lights), the shot's
-  path inside its repository with the commit and a hash of every source file it imported, every setting that
-  affects the pixels (with the view transform, look and exposure the shot chose), the versions, and the command that
-  wrote it (`cli`). It holds no absolute paths.
+  deep hash of the built scene (`storybook3d.scenehash`: topology order, attributes, node trees, lights, and the
+  pixels of every image a node uses), the shot's path inside its repository with the commit and a hash of every
+  source file it imported, every setting that affects the pixels (with the view transform, look and exposure the
+  shot chose), the versions, and the command that wrote it (`cli`). It holds no absolute paths.
 - **Proof:** `storybook3d verify <record>` renders the record's shot again in a fresh process and compares both the
   scene hash and the image. `storybook3d repeat <shot>` renders a shot small in several fresh processes and checks
   they agree: a scene can give two pictures in two processes, so one verify can pass by luck.
@@ -56,7 +56,9 @@ python3.13 -m venv .venv
 .venv/bin/storybook3d render <shot.py> --out <page.png> --threads 8 --seed 0
 ```
 
-`storybook3d render` prints `sha256 <hash>  <file>` and writes `<page>.json` beside the PNG. Options:
+`storybook3d render` prints `sha256 <hash>  <file>` and writes `<page>.json` beside the PNG. It exits 0 when it wrote
+both, 2 when it cannot run (the shot adds no camera), and 1 with Python's traceback when the shot itself fails.
+Options:
 
 | Option | Effect |
 |---|---|
@@ -67,7 +69,7 @@ python3.13 -m venv .venv
 | `--samples N`, `--adaptive-threshold T` | Cycles sampling (default the shot's `SAMPLES` and `ADAPTIVE_THRESHOLD`) |
 | `--threads N`, `--seed N` | CPU threads (default 8) and the sampling seed (default 0) |
 | `--no-denoise` | skip Open Image Denoise (about 2 GB less memory at 3200 x 1600) |
-| `--set key=value` | a shot parameter (repeatable) |
+| `--set key=value` | a shot parameter (repeatable): JSON when the value starts with `{` or `[`, else a number, `true`, `false`, `none` or a string |
 
 `storybook3d verify` exits 0 when the image is byte-identical, 1 when it differs and 2 when it cannot run (for
 example when the source files no longer match the record). `storybook3d repeat` (`--runs 5 --scale 0.25 --samples 8`,
@@ -85,11 +87,12 @@ keeps the list in the record as `linked`. Across fresh processes linked lamps ga
 build, so `tools/deliver.py` refuses a page that has any.
 
 The four commands are also functions in `storybook3d.cli`, for a command built on this one. Each takes a shot (verify
-the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its record and
-returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record_path, out=None)`
-returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the runs
-that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
-run that failed); `main()` is a thin wrapper that prints and exits as the commands always have.
+the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its
+record and returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record_path,
+out=None)` returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the
+runs that gave it. They raise `CannotRun` when they cannot do their work (no camera, a malformed `--set` value, a shot
+not found, changed sources, a run that failed), which each command reports with exit code 2; `main()` is a thin wrapper
+that prints and exits as the commands do.
 
 - `render(..., cli="storybook3d", versions=None)`: the command name the record gives, and the caller's own packages
   to record beside storybook3d.
@@ -98,6 +101,10 @@ run that failed); `main()` is a thin wrapper that prints and exits as the comman
   and `tools/deliver.py` refuses the page.
 - `build`'s report adds `parts`: what each datablock (`object:<name>`, `material:<name>`, ...) contributes to the
   build's sha256, so two builds can be compared part by part.
+- `add_render_args(parser)` adds `storybook3d render`'s arguments (the shot, `--out` and every flag above) to an
+  argparse parser, and `render_kwargs(args)` turns what it parsed into `render()`'s keyword arguments. The render
+  command is built with both, so a command that builds its own render command with them takes the same flags.
+  `add_set_arg(parser)` adds `--set` alone, as `build` and `repeat` take it.
 
 ## Shots
 
@@ -113,8 +120,9 @@ optionally:
 | `key_objects()` | `{label: object}`, checked against the fold strip, the words band and the edges |
 | `picture_problems(W, H)` | the shot's own checks of the built picture on a W x H canvas, as a list of problems; `render` and `build` print them (`picture: ...`) and record them with the layout problems |
 
-`params` holds the `--set` values. `examples/` has small shots that each show one part of the kit, and
-`tests/shots/tiny.py` is the smallest complete one.
+`params` holds the `--set` values as parsed (a JSON dict or list, a number, `true`, `false`, `None` or a string), plus
+`width`, `height` and `samples`; the record keeps the `--set` ones as `shot_params`. `examples/` has small shots that
+each show one part of the kit, and `tests/shots/tiny.py` is the smallest complete one.
 
 ## Picture-book pages
 

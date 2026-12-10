@@ -8,14 +8,16 @@
         [--set key=value ...] [--out-dir <dir>]
 
 render builds the shot in an empty Blender scene, hashes the build deeply (storybook3d.scenehash: topology order,
-attributes, node trees, lights), renders it with Cycles on the CPU, re-encodes the image without metadata
-(storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
+attributes, node trees, lights, image pixels), renders it with Cycles on the CPU, re-encodes the image without
+metadata (storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
 shot by its path inside its git repository, with the commit, a hash of every source file it used, the versions and
-every setting that affects the pixels; it holds no absolute paths.
+every setting that affects the pixels; it holds no absolute paths. It exits 0 when it wrote the image and its record,
+2 when it cannot run (the shot adds no camera), and 1 with Python's traceback when the shot itself fails.
 
 build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
 object's box on the canvas, the layout problems, the shot's own picture problems and the build's peak memory, in
-seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
+seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot
+adds no camera.
 
 render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
 ("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
@@ -48,7 +50,9 @@ A shot module defines build(params) and may define:
   key_objects() -> {label: object or [objects]}   checked against the fold strip, the words band and the edges
   picture_problems(W, H) -> [str]   the shot's own checks of the built picture on a W x H canvas; render and build
                              print them ("picture: ...") and record them with the layout problems
-params holds the --set values plus width, height and samples.
+params holds the --set values plus width, height and samples. A --set value that starts with { or [ is JSON (a dict
+or a list; one that does not parse stops the command, naming the key); otherwise it is an int, a float, true, false,
+none, or else the string as given. The record keeps the parsed values under source.shot_params.
 """
 import argparse
 import hashlib
@@ -68,12 +72,46 @@ DENOISER = "OpenImageDenoise CPU, fast prefilter, albedo+normal"
 
 
 def _value(s):
+    """A --set value: JSON when it starts with { or [ (a dict or a list), else an int, a float, true, false or none,
+    else the string as given. Raises json.JSONDecodeError for a { or [ that is not JSON."""
+    if s[:1] in ("{", "["):
+        return json.loads(s)
     for cast in (int, float):
         try:
             return cast(s)
         except ValueError:
             pass
     return {"true": True, "false": False, "none": None}.get(s.lower(), s)
+
+
+def _params(sets):
+    """The shot parameters from "key=value" strings, as --set gives them, each value parsed by _value. Raises
+    ValueError naming the key when a value is not what it claims to be (JSON that does not parse)."""
+    params = {}
+    for kv in sets:
+        key, eq, raw = kv.partition("=")
+        if not eq:
+            raise ValueError(f"--set {kv}: write it as key=value")
+        try:
+            params[key] = _value(raw)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"--set {key}: a value that starts with {raw[0]} is read as JSON, and {raw!r} is not "
+                             f"JSON ({e.msg} at character {e.pos})") from None
+    return params
+
+
+def _set_arg(kv):
+    """argparse's check of one --set, so a bad value stops the command before it builds, naming the key."""
+    try:
+        _params([kv])
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+    return kv
+
+
+def _set_strings(params):
+    """The --set strings that give `params` back through _params: dicts and lists as JSON, the rest as text."""
+    return [f"{k}={json.dumps(v) if isinstance(v, (dict, list)) else v}" for k, v in params.items()]
 
 
 def _git(cwd, *args):
@@ -152,9 +190,9 @@ def load_shot(path):
 
 
 class CannotRun(Exception):
-    """A command could not do its work: the shot added no camera, a record's shot or sources are missing or have
-    changed, or a render it started failed. The message says why; it is empty when a failed render has already
-    printed the reason."""
+    """A command could not do its work: a shot parameter is malformed, the shot added no camera, a record's shot or
+    sources are missing or have changed, or a render it started failed. The message says why; it is empty when a
+    failed render has already printed the reason. Every command exits 2 for it."""
 
 
 class Built(NamedTuple):
@@ -179,6 +217,12 @@ def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
 
     from . import scenehash
 
+    # The values are parsed twice: at the command line (_set_arg), so a bad --set stops the command before it starts,
+    # and here, for a caller of render() or build() that passes `sets` itself. Both stop before anything is built.
+    try:
+        params = _params(sets)
+    except ValueError as e:
+        raise CannotRun(str(e)) from None
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -188,7 +232,6 @@ def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
     W, H = getattr(mod, "SIZE", (3200, 1600))
     W, H = width or W, height or H
     samples = samples or getattr(mod, "SAMPLES", 64)
-    params = {k: _value(v) for k, v in (s.split("=", 1) for s in sets)}
     params.update(width=W, height=H, samples=samples)
 
     scene.render.resolution_x, scene.render.resolution_y = W, H   # so a shot can compose in pixels while it builds
@@ -252,8 +295,8 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     debugging aid: tools/deliver.py refuses such a page). `cli` names the command in the
     record, and `versions` ({package: version}) adds the caller's own packages to the record's versions. The layout
     and picture problems and the linked lamps are printed to stderr before the render starts, since a full-size
-    render takes minutes. Raises CannotRun when the shot adds no camera, and ValueError when `versions` names a
-    package the record already holds."""
+    render takes minutes. Raises CannotRun when a `sets` entry is malformed (naming its key) or the shot adds no
+    camera, and ValueError when `versions` names a package the record already holds."""
     import bpy
 
     from . import __version__, canon
@@ -342,12 +385,12 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
 
 def _render_command(**kw):
     """render(**kw) as `storybook3d render` runs it: it prints `sha256 <hash>  <file>` and gives exit code 0, or
-    prints why and gives 1 when the shot adds no camera."""
+    prints why and gives 2, as build, verify and repeat do, when it cannot run (the shot adds no camera)."""
     try:
         record = render(**kw)
     except CannotRun as e:
         print(e, file=sys.stderr)
-        return 1
+        return 2
     print(f"sha256 {record['png_sha256']}  {Path(kw['out'])}")
     return 0
 
@@ -368,10 +411,11 @@ def _in_new_process(stdout=None, **kw):
 
 def verify(record_path, out=None):
     """Render the shot of the record at `record_path` (the JSON render wrote) again in a new process with the
-    record's settings, add the outcome to the record under "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
-    with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
-    exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
-    written before render could hide anything, and hides nothing.
+    record's settings, add the outcome to the record under "verified", write the record back and return it. The
+    second image goes to `out` (default a temporary folder), with its own record beside it. The objects the record
+    hid are hidden again: their names, used as prefixes, hide exactly the objects the first render's prefixes hid
+    when the build is the same. A record without "hidden" was written before render could hide anything, and hides
+    nothing.
 
     The shot is looked for in the record's git repository, then under the current folder. Raises CannotRun when it
     is not found, when the source files no longer hash to the record's source_sha256 (the record names the commit
@@ -398,7 +442,7 @@ def verify(record_path, out=None):
                            crop=s.get("crop") or None, samples=s["samples"],
                            adaptive_threshold=s["adaptive_threshold"], threads=s["threads"], seed=s["seed"],
                            denoise=bool(s.get("denoiser")),
-                           sets=[f"{k}={v}" for k, v in src.get("shot_params", {}).items()],
+                           sets=_set_strings(src.get("shot_params", {})),
                            hide=rec.get("hidden", []))
     if code != 0:
         raise CannotRun()                                           # the render has printed why
@@ -417,7 +461,8 @@ def build(shot, *, width=None, height=None, samples=None, sets=()):
     key object's box on the canvas, the layout problems and the shot's picture problems), the linked lamps, the build
     time and the peak memory. "parts" adds what render does not record: what each datablock contributes to
     build_sha256 ({"object:<name>": sha256, "material:<name>": ...}, from scenehash.scene_digest), so two builds
-    can be diffed part by part. The options are render's. Raises CannotRun when the shot adds no camera."""
+    can be diffed part by part. The options are render's. Raises CannotRun when a `sets` entry is malformed (naming
+    its key) or the shot adds no camera."""
     import bpy
 
     b = _build(shot, width, height, samples, sets)
@@ -506,28 +551,60 @@ def _repeat_command(a):
     return 1
 
 
+_SET_HELP = ("a shot parameter, repeatable; a value starting with { or [ is JSON, otherwise a number, true, false, "
+             "none or a string")
+
+
+def add_set_arg(parser):
+    """Add --set KEY=VALUE to an argparse parser and return it: the shot's parameters, repeatable, each checked as it is
+    parsed so a malformed one stops the command before it builds. render, build and repeat take it this way, and so
+    can a command built on this one."""
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg, help=_SET_HELP)
+    return parser
+
+
+def _add_size_args(parser):
+    """--width, --height and --samples, as render and build both take them."""
+    parser.add_argument("--width", type=int, help="the canvas width in pixels (default: the shot's SIZE)")
+    parser.add_argument("--height", type=int, help="the canvas height in pixels (default: the shot's SIZE)")
+    parser.add_argument("--samples", type=int, help="Cycles samples (default: the shot's SAMPLES), also given to the "
+                        "shot as params['samples']")
+    return parser
+
+
+def add_render_args(parser):
+    """Add `storybook3d render`'s arguments to an argparse parser and return it: the shot, --out, and the flags for
+    size, scale, crop, samples, adaptive threshold, threads, seed, denoiser and shot parameters (--set). main's render
+    command is built this way, so a command built on this one (film3d) that builds its render command the same way,
+    adding only its own flags, takes the same flags with the same defaults and cannot drift from storybook3d's."""
+    parser.add_argument("shot")
+    parser.add_argument("--out", required=True)
+    _add_size_args(parser)
+    parser.add_argument("--scale", type=float, default=1.0, help="render at this fraction of the size (previews)")
+    parser.add_argument("--crop", type=lambda s: [int(v) for v in s.split(",")], help="x,y,w,h in full-size pixels")
+    parser.add_argument("--adaptive-threshold", type=float)
+    parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-denoise", action="store_true")
+    return add_set_arg(parser)
+
+
+def render_kwargs(args):
+    """The keyword arguments render() takes, from what a parser set up by add_render_args parsed. Arguments a caller
+    added for itself (film3d's --hide, say) are not among them: the caller passes those to render() itself. A test
+    checks that every argument add_render_args adds is read here, so none is dropped."""
+    return {"shot": args.shot, "out": args.out, "width": args.width, "height": args.height, "scale": args.scale,
+            "crop": args.crop, "samples": args.samples, "adaptive_threshold": args.adaptive_threshold,
+            "threads": args.threads, "seed": args.seed, "denoise": not args.no_denoise, "sets": args.set}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="storybook3d", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("render", help="render a shot and write its record")
-    r.add_argument("shot")
-    r.add_argument("--out", required=True)
-    r.add_argument("--width", type=int)
-    r.add_argument("--height", type=int)
-    r.add_argument("--scale", type=float, default=1.0, help="render at this fraction of the size (previews)")
-    r.add_argument("--crop", type=lambda s: [int(v) for v in s.split(",")], help="x,y,w,h in full-size pixels")
-    r.add_argument("--samples", type=int)
-    r.add_argument("--adaptive-threshold", type=float)
-    r.add_argument("--threads", type=int, default=8)
-    r.add_argument("--seed", type=int, default=0)
-    r.add_argument("--no-denoise", action="store_true")
-    r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    add_render_args(sub.add_parser("render", help="render a shot and write its record"))
     b = sub.add_parser("build", help="build a shot without rendering: layout boxes, problems, build hash, memory")
     b.add_argument("shot")
-    b.add_argument("--width", type=int)
-    b.add_argument("--height", type=int)
-    b.add_argument("--samples", type=int, help="as given to render, for a shot that reads them while building")
-    b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    add_set_arg(_add_size_args(b))
     v = sub.add_parser("verify", help="render a record's shot again and compare the hashes")
     v.add_argument("record")
     v.add_argument("--out", help="where to write the second image (default: a temporary folder)")
@@ -538,16 +615,14 @@ def main(argv=None):
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    add_set_arg(p)
     p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder); run<N>.png and "
                    "run<N>.json already in it are replaced")
     a = ap.parse_args(argv)
     if a.cmd == "repeat" and a.runs < 2:
         ap.error("repeat needs --runs of at least 2")
     if a.cmd == "render":
-        return _render_command(shot=a.shot, out=a.out, width=a.width, height=a.height, scale=a.scale, crop=a.crop,
-                               samples=a.samples, adaptive_threshold=a.adaptive_threshold, threads=a.threads,
-                               seed=a.seed, denoise=not a.no_denoise, sets=a.set)
+        return _render_command(**render_kwargs(a))
     try:
         return {"build": _build_command, "verify": _verify_command, "repeat": _repeat_command}[a.cmd](a)
     except CannotRun as e:

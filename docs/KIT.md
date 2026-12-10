@@ -11,10 +11,10 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings; helpers for built things (`mesh_points`, `with_children`, `swell`) |
 | `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
-| `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
+| `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights, and each image a node uses by its pixels, size, channels, colour space and file path); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
 | `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
-| `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands, and the same four as functions (`render`, `build`, `verify`, `repeat`) that return the record or report, for a command built on this one |
+| `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands, and the same four as functions (`render`, `build`, `verify`, `repeat`) that return the record or report, for a command built on this one, which takes render's flags with `add_render_args(parser)` and `render_kwargs(args)`, and `--set` alone with `add_set_arg(parser)` |
 | `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`; `bee.placed` says where a bee will stand before she is built and `bee.stretched` how lengthening moves her, a built bee can have her tail bent, be lengthened, have milky wings or no fuzz, and `antenna_loop` finds her curl and `pack_pellets` beds grains in her pellets), crowds and rings of bees (`swarm.py`; `court_layout` places the Queen's court from numbers, `court` builds it), and `eyes.py`, the painted catchlights both use |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`), `cutaway.py`, a hive cut-away staged for one level camera (the comb it sees and the crowd on it), and `trunk.py`, the trunk at the cut (the bark the cut leaves standing, the entrance through it and its guards) |
 | `src/storybook3d/light.py` | lighting presets by time of day and place, and the sky; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade (it gathers the materials for `shading.lift`) |
@@ -62,10 +62,12 @@ frame, standard deviation 9, neighbourhood range 14, busy cells grown by 40 px, 
 x 1390–1610) and reports the open share of each page's words band; a spread is ready when both pages are at least
 95 % open.
 
-`tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an
-untracked `.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
-`build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and `picture_problems(W, H)` (see
-`cli.py`). The record (`page.json`) holds the command that wrote it, the shot's repository-relative path, commit, a
-hash of every source file used, all settings (with the view transform, look and exposure the shot chose), the
-versions, the layout check with the shot's picture problems, the objects hidden from the render (`hidden`, empty
-unless a caller of `cli.render` hid some), and both image hashes; it holds no absolute paths.
+`tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an untracked
+`.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
+`build(params)` (`params` holds the `--set key=value` values: JSON when a value starts with `{` or `[`, else a
+number, `true`, `false`, `none` or a string), and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and
+`picture_problems(W, H)` (see `cli.py`). The record (`page.json`) holds the command that wrote it, the shot's
+repository-relative path, commit, a hash of every source file used, all settings (with the view transform, look and
+exposure the shot chose), the versions, the layout check with the shot's picture problems, the objects hidden from
+the render (`hidden`, empty unless a caller of `cli.render` hid some), and both image hashes; it holds no absolute
+paths.

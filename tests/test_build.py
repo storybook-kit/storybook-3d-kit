@@ -1,7 +1,11 @@
 """The round trip on a small shot (tests/shots/tiny.py), each step in a fresh process as a reader would run it:
 the scene builds to the same deep hash twice, renders with a complete record, and `storybook3d verify` reproduces
 the image byte for byte."""
+import argparse
+import contextlib
 import hashlib
+import inspect
+import io
 import json
 import os
 import re
@@ -10,8 +14,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
+
+from storybook3d import cli
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOT = "tests/shots/tiny.py"
@@ -113,6 +120,14 @@ class BuildOnly(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("linked: key: lights only 'bee.only'", p.stdout)
 
+    def test_render_without_a_camera_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.run([BIN / "storybook3d", "render", "tests/shots/nocamera.py", "--out",
+                                str(Path(d) / "x.png")], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("the shot added no camera", p.stderr)
+            self.assertFalse(list(Path(d).iterdir()))
+
     def test_no_camera_exits_2(self):
         p = subprocess.run([BIN / "storybook3d", "build", "tests/shots/nocamera.py"], cwd=ROOT, capture_output=True,
                            text=True)
@@ -145,6 +160,12 @@ class Repeat(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("run 1 failed", p.stderr)
+
+    def test_a_run_that_cannot_run(self):
+        p = subprocess.run([BIN / "storybook3d", "repeat", "tests/shots/nocamera.py", "--runs", "2"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("run 1 failed: storybook3d render exited 2", p.stderr)
 
     def test_fewer_than_two_runs_is_refused(self):
         p = subprocess.run([BIN / "storybook3d", "repeat", SHOT, "--runs", "1"], cwd=ROOT, capture_output=True,
@@ -187,12 +208,12 @@ class Functions(unittest.TestCase):
 
     def test_a_new_process_takes_options_of_any_size(self):
         # 4 MB of hidden names, past any one argument the OS allows: they go on stdin. The shot adds no camera, so
-        # the render stops at once with its own exit code, which shows the options arrived.
+        # the render stops at once with its own exit code (2, cannot run), which shows the options arrived.
         with tempfile.TemporaryDirectory() as d:
             code = call(f"import subprocess\nprint(cli._in_new_process(stdout=subprocess.DEVNULL, "
                         f"shot='tests/shots/nocamera.py', "
                         f"out={str(Path(d) / 'x.png')!r}, threads=2, hide=['n' * 200] * 20000))")
-            self.assertEqual(code, 1)
+            self.assertEqual(code, 2)
 
     def test_build_and_no_camera(self):
         report = call(f"r = cli.build({SHOT!r})\n"
@@ -224,6 +245,116 @@ class Functions(unittest.TestCase):
             self.assertEqual(report["results"][0]["png_sha256"], run1["png_sha256"])
             self.assertIn("at least 2", call("try:\n    cli.repeat('x.py', runs=1)\n"
                                              "except ValueError as e:\n    print(json.dumps(str(e)))"))
+
+
+class RenderArgs(unittest.TestCase):
+    """add_render_args and render_kwargs give a command built on storybook3d the arguments `storybook3d render` takes,
+    turned into the same keyword arguments for render()."""
+
+    FLAGS = ["examples/clover_portrait.py", "--out", "out/clover.png", "--width", "1600", "--height", "800",
+             "--scale", "0.5", "--crop", "10,20,300,200", "--samples", "16", "--adaptive-threshold", "0.02",
+             "--threads", "4", "--seed", "3", "--no-denoise", "--set", "lod=1", "--set", "exposure=0.3"]
+
+    def kwargs(self, flags):
+        """What `storybook3d render <flags>` passes on, and what a film3d-like parser makes of the same flags."""
+        seen = {}
+        with mock.patch.object(cli, "_render_command", lambda **kw: seen.update(kw) or 0):
+            self.assertEqual(cli.main(["render", *flags]), 0)
+        own = argparse.ArgumentParser(prog="film3d")
+        r = cli.add_render_args(own.add_subparsers(dest="cmd").add_parser("render"))
+        r.add_argument("--hide", action="append", default=[])
+        return seen, cli.render_kwargs(own.parse_args(["render", *flags, "--hide", "Clover"]))
+
+    def test_every_flag(self):
+        theirs, ours = self.kwargs(self.FLAGS)
+        self.assertEqual(ours, theirs)
+        self.assertEqual(ours, {"shot": "examples/clover_portrait.py", "out": "out/clover.png", "width": 1600,
+                                "height": 800, "scale": 0.5, "crop": [10, 20, 300, 200], "samples": 16,
+                                "adaptive_threshold": 0.02, "threads": 4, "seed": 3, "denoise": False,
+                                "sets": ["lod=1", "exposure=0.3"]})
+        # every render() option but the ones a calling command passes for itself
+        self.assertEqual(set(inspect.signature(cli.render).parameters) - set(ours), {"hide", "cli", "versions"})
+
+    def test_every_argument_is_read(self):
+        # render_kwargs reads each argument add_render_args adds: without any one of them it fails, so a flag added
+        # to the parser and forgotten in render_kwargs cannot be dropped without notice.
+        parser = cli.add_render_args(argparse.ArgumentParser())
+        args = vars(parser.parse_args(self.FLAGS))
+        dests = {a.dest for a in parser._actions if a.dest != "help"}
+        self.assertEqual(dests, set(args))
+        for dest in sorted(dests):
+            with self.subTest(dest), self.assertRaises(AttributeError):
+                cli.render_kwargs(argparse.Namespace(**{k: v for k, v in args.items() if k != dest}))
+
+    def test_every_set_has_the_same_help(self):
+        for command in (["render"], ["build"], ["repeat"]):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                cli.main([*command, "--help"])
+            self.assertIn("--set KEY=VALUE a shot parameter, repeatable; a value starting with { or [ is JSON, "
+                          "otherwise a number, true, false, none or a string", " ".join(out.getvalue().split()))
+
+    def test_defaults(self):
+        theirs, ours = self.kwargs(["tests/shots/tiny.py", "--out", "t.png"])
+        self.assertEqual(ours, theirs)
+        self.assertEqual((ours["scale"], ours["threads"], ours["seed"], ours["denoise"], ours["sets"]),
+                         (1.0, 8, 0, True, []))
+
+
+class SetValues(unittest.TestCase):
+    """--set takes JSON for a value that starts with { or [, and scalars as before."""
+
+    def test_values(self):
+        self.assertEqual(cli._params(['colors={"sky": "#a0c4e8", "steps": [1, 2]}', 'path=[[0, 0], [1, 2.5]]',
+                                      "n=3", "f=0.25", "on=true", "off=none", "word=bee", "mid=a{b}c", "idx=x[1]"]),
+                         {"colors": {"sky": "#a0c4e8", "steps": [1, 2]}, "path": [[0, 0], [1, 2.5]], "n": 3,
+                          "f": 0.25, "on": True, "off": None, "word": "bee", "mid": "a{b}c", "idx": "x[1]"})
+
+    def test_invalid_json_names_the_key(self):
+        for kv in ('colors={"sky": "#a0c4e8",}', "path=[[0, 0], [1, 2"):
+            with self.subTest(kv), self.assertRaisesRegex(ValueError, rf"^--set {kv.split('=')[0]}: .* is not JSON"):
+                cli._params([kv])
+        with self.assertRaisesRegex(ValueError, "key=value"):
+            cli._params(["colors"])
+
+    def test_the_functions_say_they_cannot_run(self):
+        # render() and build() called with `sets` of their own raise CannotRun, which every command exits 2 for, not
+        # the ValueError a failing shot would raise.
+        said = call(f"out = []\n"
+                    f"for f in (lambda s: cli.render({SHOT!r}, 'unused.png', sets=s), "
+                    f"lambda s: cli.build({SHOT!r}, sets=s)):\n"
+                    "    for s in (['colors={sky: blue}'], ['colors']):\n"
+                    "        try:\n            f(s)\n"
+                    "        except cli.CannotRun as e:\n            out.append(str(e))\n"
+                    "print(json.dumps(out))")
+        self.assertEqual(len(said), 4)
+        for line in said:
+            self.assertTrue(line.startswith("--set colors"), line)
+        self.assertIn("is not JSON", said[0])
+        self.assertIn("key=value", said[1])
+
+    def test_the_command_stops_before_it_builds(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            cli.main(["build", SHOT, "--set", "colors={sky: blue}"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("argument --set: --set colors: a value that starts with { is read as JSON", err.getvalue())
+
+    def test_values_go_back_to_the_same_strings(self):
+        params = cli._params(['d={"a": [1, {"b": null}]}', "l=[true, 0.1]", "f=1e-05", "t=false", "s=a{b}"])
+        self.assertEqual(cli._params(cli._set_strings(params)), params)
+
+    def test_the_record_keeps_them_and_verify_gives_them_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "tiny.png"
+            p = run(BIN / "storybook3d", "render", SHOT, "--out", str(out), "--threads", "2",
+                    "--set", 'extra={"a": [1, 2]}', "--set", 'tags=[1, "x"]', "--set", "note=a{b}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            rec = json.loads(out.with_suffix(".json").read_text())
+            self.assertEqual(rec["source"]["shot_params"], {"extra": {"a": [1, 2]}, "tags": [1, "x"], "note": "a{b}"})
+            p = run(BIN / "storybook3d", "verify", str(out.with_suffix(".json")))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("IDENTICAL", p.stdout)
 
 
 if __name__ == "__main__":
