@@ -418,10 +418,23 @@ class Court(NamedTuple):
     clear: object
 
 
+class QueenFrame(NamedTuple):
+    """The Queen on her surface, as she is now: loc (the point under her thorax), normal, scale, back (toward her
+    tail, along the surface) and left (unit vectors), head_y and tail_y (where her outline reaches along `back`,
+    from loc) and wide (her outline's half width across `back`)."""
+    loc: np.ndarray
+    normal: np.ndarray
+    scale: float
+    back: np.ndarray
+    left: np.ndarray
+    head_y: float
+    tail_y: float
+    wide: float
+
+
 def _queen_frame(queen_rig):
-    """The Queen's frame on her surface, from her rig as she is now: the point under her thorax, the normal, her
-    scale, back (toward her tail, along the surface) and left, and the reach of her outline along `back`. Raises
-    TypeError for anything but a rig dict (her root, say)."""
+    """The Queen's frame on her surface (QueenFrame) from her rig as she is now. Raises TypeError for anything but
+    a rig dict (her root, say)."""
     if not isinstance(queen_rig, dict):
         raise TypeError(f"expected a rig (bee.rig(root)), got {type(queen_rig).__name__}")
     M = bee.world_matrix(queen_rig)
@@ -431,7 +444,7 @@ def _queen_frame(queen_rig):
     ry = float(queen_rig["body"].abd_r[1])
     head_y = float((bee.body_point(queen_rig, "head", (0.0, -bee.HEAD_R[1], 0.0)) - loc) @ back)
     tail_y = float((bee.body_point(queen_rig, "abdomen", (0.0, ry, 0.0)) - loc) @ back)
-    return loc, nrm, s, back, left, head_y, tail_y
+    return QueenFrame(loc, nrm, s, back, left, head_y, tail_y, 1.0 * s)
 
 
 def court_layout(queen_rig, sides=COURT_SIDES, gap=4.2, seed=3, scale=0.95, name="attendant"):
@@ -448,8 +461,9 @@ def court_layout(queen_rig, sides=COURT_SIDES, gap=4.2, seed=3, scale=0.95, name
     beside her tail). scale: the workers' scale (on top of each one's own size). Names: '<name>.<k>' round her,
     '<name>.feed.0' and '.1' at her head. Returns a list of Placement, the ring first."""
     rng = np.random.default_rng([seed, 31])
-    loc, nrm, s, back, left, head_y, tail_y = _queen_frame(queen_rig)
-    mid, half, wide = 0.5 * (head_y + tail_y), 0.5 * (tail_y - head_y), 1.0 * s
+    f = _queen_frame(queen_rig)
+    loc, nrm, s, back, left, head_y, tail_y, wide = f
+    mid, half = 0.5 * (head_y + tail_y), 0.5 * (tail_y - head_y)
     high = nrm * (queen_rig["ground"] * s * 0.95)                             # the height of her flank over the comb
     mouth = bee.mouth_point(queen_rig)
 
@@ -499,8 +513,7 @@ def court_clear(queen_rig, places, margin=4.0):
     (`places`, from court_layout), of the Queen or of the open comb behind her tail. queen_rig: her rig as she is
     now, as for court_layout. Numbers only: nothing is built. This is not a keep_out for scatter_points, Patch or
     comb_crowd here, whose keep-out regions and functions are in a patch's (u, v)."""
-    loc, _, s, back, _, head_y, tail_y = _queen_frame(queen_rig)
-    wide = 1.0 * s
+    f = _queen_frame(queen_rig)
     centres = np.array([bee.body_point(bee.placed(kind="worker", pose=p.pose, expression=p.expression, seed=p.seed,
                                                   location=p.location, normal=p.normal, heading=p.heading,
                                                   scale=p.scale)._asdict(), "thorax", (0.0, 1.0, 0.0)) for p in places])
@@ -509,8 +522,8 @@ def court_clear(queen_rig, places, margin=4.0):
     def clear(points):
         q = np.asarray(points, np.float64).reshape(-1, 3)
         near = (np.linalg.norm(q[:, None, :] - centres[None, :, :], axis=2) < room[None, :]).any(1)
-        along = np.clip((q - loc) @ back, head_y, tail_y + COURT_OPEN)
-        return near | (np.linalg.norm(q - loc - along[:, None] * back, axis=1) < wide + COURT_SIDE + margin)
+        along = np.clip((q - f.loc) @ f.back, f.head_y, f.tail_y + COURT_OPEN)
+        return near | (np.linalg.norm(q - f.loc - along[:, None] * f.back, axis=1) < f.wide + COURT_SIDE + margin)
 
     return clear
 
