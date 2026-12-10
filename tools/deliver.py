@@ -6,6 +6,8 @@ Each record is the JSON that `storybook3d render` wrote beside a master PNG. A p
   the master PNG still hashes to the record's png_sha256;
   the record was verified byte-identical by `storybook3d verify` (its "verified" entry);
   its sources were committed when it was rendered (source.dirty is false);
+  its record's "linked" list is present and empty: no lamp's light or shadow is linked to a collection (a record
+    without the key was rendered before linking was recorded, and must be rendered again);
   the picture is 2:1 and at least 3000 x 1500.
 The master is encoded with Pillow's WebP encoder (lossy, quality 92, method 6, no metadata), which must be Pillow
 13.0.0 with libwebp 1.6.0 so the bytes are reproducible, and must come out at most 4,000,000 bytes.
