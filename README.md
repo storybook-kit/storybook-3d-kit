@@ -120,9 +120,10 @@ page can place everything by pixel and depth before it builds, then make the sce
 `src/storybook3d/cast/` and `src/storybook3d/sets/` hold the cast and places of the sample book *Clover and the Honey
 Dance* from [storybook-kit/sample-books](https://github.com/storybook-kit/sample-books): five kinds of honeybee with
 poses, expressions and crowds (`bee.py`, `swarm.py`), Rafi the five-year-old boy in two outfits (`child.py`), his
-magnifying glass and apple (`props.py`), the hive and its comb (`hive.py`), the wildflower garden, the old apple tree
-in three seasons and the small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`), with light by time of
-day (`light.py`). `books/honey/SHOTS.md` plans the book's fifteen spreads.
+magnifying glass and apple (`props.py`), the hive and its comb (`hive.py`), a cut-away of it staged for one camera
+(`cutaway.py`) and the trunk the cut leaves standing, with the entrance and its guards (`trunk.py`), the wildflower
+garden, the old apple tree in three seasons and the small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`),
+with light by time of day (`light.py`). `books/honey/SHOTS.md` plans the book's fifteen spreads.
 
 ## Layout
 

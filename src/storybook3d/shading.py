@@ -18,7 +18,8 @@ rename the material and duplicate it.
 Painted shadow, for a shadow no lamp in the scene may throw (a lamp there would light what casts it far more than
 what receives it):
   Occluder                                     what hides world points from an eye: hides(eye, points) -> (N,) bool
-  Silhouette(points, cell)                     a small thing taken as flat: an Occluder
+  Silhouette(points, cell)                     a small thing taken as flat: an Occluder (as is a comb face,
+                                               sets.hive.Face)
   shadow_share(points, lamp, radius, things)   the share of a round lamp the occluders keep from world points
   paint_dark(objects, share, strength)         the attribute shade_by reads, written from a share function
   shade_under(ob, point, normal)               a vertex-coloured skin darkened where it goes under a surface
@@ -243,7 +244,7 @@ def shadow_share(points, lamp, radius, things: Iterable[Occluder], samples=24):
     """For world points, the share (0..1) of a round lamp that the `things` keep from them: 0 in the light, 1 in
     full shadow, between the two in the soft edge. The lamp is a disc of `radius` units round `lamp`, in the x-z
     plane (facing along Y), sampled at `samples` points of an even spiral; it is not in the scene. things:
-    Occluders, each with the lamp in front of it."""
+    Occluders (Silhouette, sets.hive.Face), each with the lamp in front of it."""
     points = np.asarray(points, np.float64).reshape(-1, 3)
     things = list(things)
     share = np.zeros(len(points))

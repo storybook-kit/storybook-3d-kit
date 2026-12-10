@@ -17,7 +17,7 @@ keep-out regions), the facing rules `facing_toward`, `facing_along`, `facing_ran
 at points with headings on a surface) / `place_flying`; `without_fuzz` (sources for a crowd too small for fuzz).
 Rings: `ring`, `attendants` and `watchers` stand close round a hero; `court` builds the Queen's attendants to read
 from across a page, where `court_layout` puts them (numbers only, nothing built), and says where a crowd round them
-must keep clear (`court_clear`, a test of world points).
+must keep clear (`court_clear`, a test of world points that sets.cutaway.crowd takes as a keep_out as it is).
 """
 import math
 from typing import NamedTuple
@@ -511,8 +511,9 @@ def court_clear(queen_rig, places, margin=4.0):
     """Where a crowd round the court keeps clear, as a test of world points: clear(points (N, 3) on the surface she
     stands on) is True where a house bee standing there would come within `margin` units of one of the court
     (`places`, from court_layout), of the Queen or of the open comb behind her tail. queen_rig: her rig as she is
-    now, as for court_layout. Numbers only: nothing is built. This is not a keep_out for scatter_points, Patch or
-    comb_crowd here, whose keep-out regions and functions are in a patch's (u, v)."""
+    now, as for court_layout. Numbers only: nothing is built. sets.cutaway.crowd takes it as a keep_out as it is; it
+    is not a keep_out for scatter_points, Patch or comb_crowd here, whose keep-out regions and functions are in a
+    patch's (u, v)."""
     f = _queen_frame(queen_rig)
     centres = np.array([bee.body_point(bee.placed(kind="worker", pose=p.pose, expression=p.expression, seed=p.seed,
                                                   location=p.location, normal=p.normal, heading=p.heading,
