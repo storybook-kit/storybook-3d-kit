@@ -69,5 +69,60 @@ class ChangingBuilt(unittest.TestCase):
             core.swell(src, 1.5)
 
 
+
+class HeightOn(unittest.TestCase):
+    def test_the_highest_vertex_within_reach_or_the_nearest(self):
+        geo = core.Geo(np.array([[0.0, 0.0, 1.0], [0.2, 0.0, 3.0], [1.0, 0.0, 9.0], [5.0, 5.0, 2.0]]))
+        self.assertEqual(core.height_on(geo, (0.0, 0.0), 0.5), 3.0)       # the 9 is out of reach
+        self.assertEqual(core.height_on(geo, (0.0, 0.0), 1.5), 9.0)
+        self.assertEqual(core.height_on(geo, (4.0, 4.0), 0.5), 2.0)       # none in reach: the nearest
+
+
+class ClearGlass(unittest.TestCase):
+    def tearDown(self):
+        for m in [m for m in bpy.data.materials if m.name.startswith("clear-test.")]:
+            bpy.data.materials.remove(m)
+
+    def seen(self, m):
+        """The shader the camera's rays see, after checking light, shadow and diffuse rays pass straight through."""
+        out = m.node_tree.get_output_node("CYCLES")
+        mix = out.inputs["Surface"].links[0].from_node
+        self.assertEqual(mix.bl_idname, "ShaderNodeMixShader")
+        through = mix.inputs[0].links[0].from_node
+        self.assertEqual((through.bl_idname, through.operation), ("ShaderNodeMath", "MAXIMUM"))
+        self.assertEqual(sorted(l.from_socket.name for i in through.inputs[:2] for l in i.links),
+                         ["Is Diffuse Ray", "Is Shadow Ray"])
+        self.assertEqual(mix.inputs[2].links[0].from_node.bl_idname, "ShaderNodeBsdfTransparent")
+        return mix.inputs[1].links[0].from_node
+
+    def test_no_mirror_is_refraction_alone(self):
+        m = core.mat_clear_glass("clear-test.plain", 1.376)
+        bend = self.seen(m)
+        self.assertEqual(bend.bl_idname, "ShaderNodeBsdfRefraction")
+        self.assertAlmostEqual(bend.inputs["IOR"].default_value, 1.376, places=6)
+        self.assertNotIn("ShaderNodeBsdfGlass", [n.bl_idname for n in m.node_tree.nodes])
+
+    def test_a_mirror_share_mixes_in_glass_by_it(self):
+        lens = self.seen(core.mat_clear_glass("clear-test.share", 1.5, mirror=0.6))
+        self.assertEqual(lens.bl_idname, "ShaderNodeMixShader")
+        self.assertAlmostEqual(lens.inputs[0].default_value, 0.6, places=6)
+        self.assertEqual([lens.inputs[i].links[0].from_node.bl_idname for i in (1, 2)],
+                         ["ShaderNodeBsdfRefraction", "ShaderNodeBsdfGlass"])
+
+    def test_a_mirror_rise_follows_the_objects_own_y(self):
+        lens = self.seen(core.mat_clear_glass("clear-test.rise", 1.5, mirror_rise=(2.0, 4.0)))
+        rise = lens.inputs[0].links[0].from_node
+        self.assertEqual((rise.bl_idname, rise.interpolation_type), ("ShaderNodeMapRange", "SMOOTHSTEP"))
+        self.assertEqual((rise.inputs["From Min"].default_value, rise.inputs["From Max"].default_value), (2.0, 4.0))
+        y = rise.inputs["Value"].links[0]
+        self.assertEqual((y.from_node.bl_idname, y.from_socket.name), ("ShaderNodeSeparateXYZ", "Y"))
+        self.assertEqual(y.from_node.inputs[0].links[0].from_socket.name, "Object")
+
+    def test_mirror_and_mirror_rise_together_are_refused(self):
+        with self.assertRaises(ValueError):
+            core.mat_clear_glass("clear-test.both", 1.5, mirror=0.5, mirror_rise=(0.0, 1.0))
+        self.assertIsNone(bpy.data.materials.get("clear-test.both"))
+
+
 if __name__ == "__main__":
     unittest.main()

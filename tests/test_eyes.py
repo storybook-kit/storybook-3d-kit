@@ -1,4 +1,5 @@
-"""Painted catchlights: where glints() puts them on a built bee's corneas, and how directions() places them."""
+"""Painted catchlights: where glints() puts them on a built bee's corneas, how directions() places them, and
+aimed_glints(), which puts them where the caller aims."""
 import math
 import unittest
 
@@ -60,6 +61,44 @@ class Glints(unittest.TestCase):
             for ob in list(coll.all_objects):
                 bpy.data.objects.remove(ob)
             bpy.data.collections.remove(coll)
+
+
+class AimedGlints(unittest.TestCase):
+    def test_glints_where_aim_points_named_and_sized(self):
+        import bpy
+        coll = bpy.data.collections.new("aimed-test")
+        bpy.context.scene.collection.children.link(coll)
+        up, seen = np.array([0.0, 0.0, 1.0]), []
+
+        def aim(out, at):
+            seen.append(at)
+            return 3.0 * (out + 0.5 * up), 0.2 * (out - 0.5 * up)                # neither of unit length
+        try:
+            root = bee.make_bee(coll, "worker", "stand", lod=1, location=(0.4, 0.2, 0.0), heading=(0.3, -1.0, 0.0),
+                                name="AimedTest")
+            corneas = bee.eye_objects(root)
+            white = eyes.material(3.0, name="aimed-test.white")
+            made = eyes.aimed_glints(corneas, aim, 0.2, white, name="spark")
+            bpy.context.view_layer.update()
+            self.assertEqual([o.name for o in made], [f"{c.name}{s}" for c in corneas for s in (".spark", ".spark.small")])
+            for c, at in zip(corneas, seen):
+                M = np.array(c.matrix_world)
+                np.testing.assert_allclose(at, M[:3, 3])
+                out = M[:3, 2] / np.linalg.norm(M[:3, 2])
+                for ob, want in ((bpy.data.objects[f"{c.name}.spark"], out + 0.5 * up),
+                                 (bpy.data.objects[f"{c.name}.spark.small"], out - 0.5 * up)):
+                    self.assertIs(ob.parent, c)
+                    self.assertIs(ob.active_material, white)
+                    self.assertLess(angle(np.array(ob.matrix_world)[:3, 3] - M[:3, 3], want), 8.0)
+            sizes = [max(o.dimensions) for o in made]
+            self.assertAlmostEqual(sizes[1] / sizes[0], 0.42, places=2)
+            self.assertIs(eyes.material(5.0, name="aimed-test.white"), white)          # made once, by name
+            self.assertEqual(white.cycles.emission_sampling, "NONE")
+        finally:
+            for ob in list(coll.all_objects):
+                bpy.data.objects.remove(ob)
+            bpy.data.collections.remove(coll)
+            bpy.data.materials.remove(bpy.data.materials["aimed-test.white"])
 
 
 if __name__ == "__main__":

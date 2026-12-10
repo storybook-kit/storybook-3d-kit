@@ -31,8 +31,9 @@ light the eyes with a lamp linked to '<name>.eyes': linked lamps gave two differ
 fresh processes.
 Helpers for a shot: eye_objects(root), eyes_collection(root), mouth_point(root), body_point(root, part, local),
 nectar_drop(collection, a, b) (the drop passed mouth to mouth), rig(root), world_matrix(root), surface_basis(normal,
-yaw, heading), placed(...) (where make_bee would put a bee, without building her) and stretched(rig, along) (a rig
-as lengthen would leave it).
+yaw, heading), placed(...) (where make_bee would put a bee, without building her), stretched(rig, along) (a rig
+as lengthen would leave it), antenna_loop(root) (her curl), pack_pellets(root, collection, grains) (grains bedded in
+her pellets) and grains(points, rng, size) (loose pollen).
 Changing a built bee, each once and in this order: bend_tail(root, start_share, angle), then lengthen(root, along)
 (a laying queen; tail_tip works out where her tail will end before she is built); and milky_wings(roots) (wings that
 read from a distance) and drop_fuzz(root).
@@ -1577,6 +1578,17 @@ def pack_pellets(root, collection, grains, seed=1, material=None):
     ob = Geo.merge(geos).to_object(f"{name}.pellets.grains", collection, root, material)
     ob.cycles.use_deform_motion = False
     return ob
+
+
+def grains(points, rng, size):
+    """Loose pollen grains, one at each point: a small ball of radius drawn from `size` (low, high), stretched by up
+    to 15% along each axis so no two are alike. Every draw comes from rng. Returns one Geo; give it her
+    '<name>.dust' to match her pellets. Raises ValueError for no points."""
+    points = np.asarray(points, np.float64).reshape(-1, 3)
+    if not len(points):
+        raise ValueError("grains: no points")
+    return Geo.merge([kit.uv_sphere(rng.uniform(*size) * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(frame(p))
+                      for p in points])
 
 
 def world_matrix(root):

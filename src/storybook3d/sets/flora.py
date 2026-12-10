@@ -14,6 +14,9 @@ Two families:
     borage (hanging blue stars with real thickness, hairy stems), dandelion, pot_marigold (calendula), bean_row.
     The *_parts functions return flowers and greenery separately with the flower heads' places. No sunflowers.
 
+Close up: clover_ball builds a white clover flower head floret by floret (clover_floret: a keel and its folded
+banner), its look and its florets' shape set by CloverBall and FloretShape.
+
 Hero plants: make_hero(kind, ...) stands one full-detail dandelion, borage, pot marigold, clover or lavender stem at
 an exact point, with real hair curves for bristles; ultraviolet=True gives the same flower as a bee sees it (glowing
 violet-white, a bullseye centre, stripes running in to the nectar).
@@ -21,6 +24,7 @@ violet-white, a bullseye centre, stripes running in to the nectar).
 Helpers: seeded periodic noise in numpy (hash01, value_noise, fbm, worley), sheet / ring / spiral / oriented /
 solid (thickness for petals) / lathe / bristles, and eulers_for (instance rotations for core.scatter).
 """
+import dataclasses
 import math
 
 import bpy
@@ -156,6 +160,128 @@ def clover_head(rng, stalk=16.0, radius=3.6, light=False):
     path = kit.polyline(np.array([[0, 0, 0], lean * stalk * 0.5, lean * stalk - [0, 0, radius * 0.4]]), 4 if light else 8)
     st = paint(kit.tube(path, 0.38, 3 if light else 6, round_start=not light, round_end=not light), lin3("#7fae4f"))
     return Geo.merge([st, head.transformed(frame(lean * stalk))])
+
+
+# ------------------------------------------------------------------------------------------------- clover up close
+
+@dataclasses.dataclass(frozen=True)
+class FloretShape:
+    """The shape of one white clover floret (clover_floret), every number a share of the floret's length or width.
+    Along the keel q runs 0 (base) to 1 (tip). The keel rises rise[0] lengths at its tip, as q ** rise[1]; its
+    half-width across and half-thickness are keel[0] and keel[1] widths times swell(q) = swell[0] + swell[1] *
+    sin(pi q^swell[2])^swell[3]; it is `points` rings of `sides` sides. The banner starts banner_span[0] along the
+    keel and runs banner_span[1] further (past the tip where they add to more than 1); along it u runs 0 to 1, and
+    across it s runs -0.5 to 0.5. It is banner[0] widths wide times sin(pi u^banner[1])^banner[2] * (taper[0] +
+    taper[1] u); its middle sits on the keel's top and ridge[0] + ridge[1] u^2 widths higher; its sides fall by
+    fold[0] |s| w + fold[1] w s^2 (w its width there); a grid[0] x grid[1] sheet `thickness` widths thick."""
+    points: int = 20
+    sides: int = 14
+    rise: tuple = (0.10, 2.2)
+    swell: tuple = (0.34, 0.66, 1.3, 0.75)
+    keel: tuple = (0.5, 0.5)
+    banner_span: tuple = (0.40, 0.63)
+    banner: tuple = (1.04, 0.7, 0.6)
+    taper: tuple = (1.0, 0.0)
+    ridge: tuple = (0.035, 0.10)
+    fold: tuple = (0.50, 0.6)
+    grid: tuple = (11, 7)
+    thickness: float = 0.045
+
+
+def clover_floret(length, width, shape=FloretShape(), hood=True):
+    """One white clover floret for a close look: base at the origin, growing along +Z, its upper side toward +Y. A
+    slim keel that swells past the middle to a blunt tip turned a little up, and the folded banner petal lying along
+    its top (the hood), shaped by `shape` (FloretShape). Returns the keel (with 'along', 0 base .. 1 tip) and the
+    banner (with 'uvw'), or None in its place when hood is False."""
+    sh = shape
+    n = sh.points
+    t = np.linspace(0.0, 1.0, n)
+    rise = lambda q: sh.rise[0] * length * q ** sh.rise[1]
+    swell = lambda q: sh.swell[0] + sh.swell[1] * np.sin(np.pi * q ** sh.swell[2]) ** sh.swell[3]
+    keel = kit.tube(np.stack([np.zeros(n), rise(t), length * t], 1),
+                    np.stack([sh.keel[0] * width * swell(t), sh.keel[1] * width * swell(t)], 1), sh.sides,
+                    ref=(1.0, 0.0, 0.0))
+    if not hood:
+        return keel, None
+
+    def banner(u, v):
+        q = sh.banner_span[0] + sh.banner_span[1] * u
+        qk = np.minimum(q, 1.0)
+        s = v - 0.5
+        w = sh.banner[0] * width * np.sin(np.pi * np.clip(u, 0.0, 1.0) ** sh.banner[1]) ** sh.banner[2] * (
+            sh.taper[0] + sh.taper[1] * u)
+        ridge = rise(qk) + sh.keel[1] * width * swell(qk) + sh.ridge[0] * width + sh.ridge[1] * width * u ** 2
+        return np.stack([s * w, ridge - sh.fold[0] * np.abs(s) * w - sh.fold[1] * w * s ** 2, length * q], -1)
+
+    return keel, solid(kit.grid(sh.grid[0], sh.grid[1], banner), sh.thickness * width)
+
+
+@dataclasses.dataclass(frozen=True)
+class CloverBall:
+    """How clover_ball builds a white clover flower head: its florets' shape, how they spread and age, and their
+    colours (hex). A floret's height is the z of its direction from the centre (-1 .. 1); its length and width are
+    shares of the head's radius."""
+    floret: FloretShape = dataclasses.field(default_factory=FloretShape)
+    lowest: float = -0.62           # no floret points lower than this
+    droop: tuple = (0.1, -0.6)      # from upright to drooping and blushed as the height falls from one to the other
+    young: tuple = (0.88, 0.995)    # from grown to the crown's young as the height rises from one to the other
+    jitter: float = 0.08            # each floret's random turn
+    length: float = 0.64            # a grown floret's length
+    width: float = 0.165            # and width
+    length_spread: tuple = (0.93, 1.07)   # each floret's length is multiplied by a draw from this
+    width_spread: tuple = (0.9, 1.1)      # and its width by one from this
+    young_short: float = 0.14       # a young floret is this share shorter
+    young_slim: float = 0.10        # and this share slimmer
+    white: str = "#fffaf0"          # a grown keel's tip
+    cream: str = "#e9edc4"          # its base
+    green: str = "#b9d184"          # the young ones' tint
+    blush: tuple = ("#d9b3a0", "#f3dfd2")   # a drooping keel, base and tip
+    cup: str = "#9fbf6a"            # the little cup each floret sits in
+    banner_base: str = "#f1ecd4"    # the banner where it leaves the keel
+    banner_blush: str = "#f1d9cc"   # a drooping floret's banner
+    core: str = "#cfdc9a"           # the ball they grow from
+
+
+def clover_ball(rng, radius, count, look=CloverBall(), hood=True):
+    """A white clover flower head for a close look, centred on the origin: a floret (clover_floret) on each of
+    `count` directions spread over the ball (fib_sphere), less those pointing lower than look.lowest, round a core
+    half the radius across. The lowest florets are older, drooping and blushed; the young ones at the crown short,
+    tight and a little green. look: a CloverBall. hood=False leaves the banners off (a plainer head, for further
+    off). Every random draw comes from rng. Returns the Geo, with 'col'."""
+    lk = look
+    dirs = fib_sphere(count)
+    dirs = dirs[dirs[:, 2] > lk.lowest]
+    white, cream, green = lin3(lk.white), lin3(lk.cream), lin3(lk.green)
+    old_base, old_tip = lin3(lk.blush[0]), lin3(lk.blush[1])
+    geos = []
+    for d in dirs:
+        low = float(smoothstep(lk.droop[0], lk.droop[1], d[2]))
+        young = float(smoothstep(lk.young[0], lk.young[1], d[2]))
+        dd = unit(d + np.array([0.0, 0.0, -0.9]) * low + rng.normal(size=3) * lk.jitter)
+        length = radius * lk.length * rng.uniform(*lk.length_spread) * (1.0 - lk.young_short * young)
+        width = radius * lk.width * rng.uniform(*lk.width_spread) * (1.0 - lk.young_slim * young)
+        keel, banner = clover_floret(length, width, lk.floret, hood)
+        t = keel.attrs["along"][:, None]
+        blush = low * rng.uniform(0.5, 1.0)
+        tip = white * (1 - 0.3 * young) + green * 0.3 * young
+        col = (cream * (1 - 0.5 * young) + green * 0.5 * young) * (1 - t) + tip * t
+        col = col * (1 - blush) + (old_base * (1 - t) + old_tip * t) * blush
+        cup = smoothstep(0.20, 0.04, t)
+        col = col * (1 - cup) + lin3(lk.cup) * cup
+        parts = [paint(keel, col)]
+        if banner is not None:
+            u = smoothstep(0.0, 0.5, banner.attrs["uvw"][:, 0:1])
+            bcol = (white * (1 - 0.22 * young) + green * 0.22 * young) * u + lin3(lk.banner_base) * (1 - u)
+            bcol = bcol * (1 - 0.8 * blush) + lin3(lk.banner_blush) * 0.8 * blush
+            parts.append(paint(banner, bcol))
+        side = np.array([0.0, 0.0, 1.0]) - dd * dd[2]                          # the floret's upper side faces up
+        if np.linalg.norm(side) < 0.25:
+            side = np.array([0.0, -1.0, 0.0]) + dd * dd[1]
+        yf = unit(side)
+        R = np.stack([np.cross(yf, dd), yf, dd], 1)
+        geos.append(Geo.merge(parts).transformed(frame(d * radius * 0.34, R)))
+    geos.append(paint(kit.uv_sphere(radius * 0.5, 28, 16), lin3(lk.core)))
+    return Geo.merge(geos)
 
 
 # ------------------------------------------------------------------------------------------------- lavender, marigold

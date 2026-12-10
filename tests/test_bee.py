@@ -1,6 +1,7 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
-(placed, stretched); finding and adding to a built bee's parts (antenna_loop, pack_pellets); changing a built bee
+(placed, stretched); finding and adding to a built bee's parts (antenna_loop, pack_pellets), and loose pollen
+(grains); changing a built bee
 (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those keep; and the court round her
 (swarm.court_layout and court_clear on numbers, swarm.court built)."""
 import inspect
@@ -463,6 +464,26 @@ class BuiltParts(unittest.TestCase):
             self.assertIsNotNone(bee.pack_pellets(root, self.coll, 4, material=dust))
         finally:
             dust.name = f"{root.name}.dust"
+
+
+class Grains(unittest.TestCase):
+    def test_one_small_uneven_ball_at_each_point(self):
+        pts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 1.0]])
+        geo = bee.grains(pts, np.random.default_rng(3), (0.03, 0.05))
+        per = len(bee.kit.uv_sphere(1.0, 8, 5).verts)
+        self.assertEqual(len(geo.verts), 3 * per)
+        for p, ball in zip(pts, geo.verts.reshape(3, per, 3)):
+            np.testing.assert_allclose(ball.mean(0), p, atol=1e-9)
+            r = np.linalg.norm(ball - p, axis=1)
+            self.assertLessEqual(r.max(), 0.05 * 1.15 + 1e-9)
+            self.assertGreaterEqual(r.min(), 0.03 * 0.85 * 0.5)            # an uneven ball, not a flat one
+
+    def test_the_same_draws_give_the_same_grains_and_no_points_is_refused(self):
+        pts = np.random.default_rng(1).normal(size=(5, 3))
+        a = bee.grains(pts, np.random.default_rng(4), (0.03, 0.05))
+        np.testing.assert_array_equal(a.verts, bee.grains(pts, np.random.default_rng(4), (0.03, 0.05)).verts)
+        with self.assertRaises(ValueError):
+            bee.grains(np.zeros((0, 3)), np.random.default_rng(4), (0.03, 0.05))
 
 
 class ChangingBuilt(unittest.TestCase):
