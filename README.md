@@ -38,6 +38,7 @@ In a clone, with [uv](https://docs.astral.sh/uv/):
 ```
 uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "comparison" group adds Mitsuba)
 .venv/bin/storybook3d render examples/clover_portrait.py --out out/clover.png --scale 0.25 --samples 32
+.venv/bin/storybook3d build examples/clover_portrait.py              # build only: layout boxes and problems
 .venv/bin/storybook3d verify out/clover.json
 .venv/bin/storybook3d repeat examples/clover_portrait.py             # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?
@@ -72,6 +73,11 @@ example when the source files no longer match the record). `storybook3d repeat` 
 `--threads 8 --seed 0` as for render, `--set` and `--out-dir`, no denoiser) exits 0 when every run gave the same image
 and build, 1 when they differ and 2 when a run fails or fewer than 2 runs are asked for. It says where the runs are,
 and replaces any `run<N>.png` and `run<N>.json` already in a reused `--out-dir`.
+
+`storybook3d build <shot.py>` (`--width`, `--height`, `--samples` and `--set` as for render) builds the shot as render
+does and stops. It prints the build time, the build's sha256, the canvas and words band, each key object's box, the
+layout problems and the build's peak memory, and exits 0 with no layout problems, 1 with some and 2 when the shot
+adds no camera.
 
 ## Shots
 

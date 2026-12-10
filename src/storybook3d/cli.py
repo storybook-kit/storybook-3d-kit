@@ -2,6 +2,7 @@
 
     storybook3d render <shot.py> --out <page.png> [--width W --height H] [--scale 0.25] [--crop x,y,w,h]
         [--samples N] [--adaptive-threshold T] [--threads 8] [--seed 0] [--no-denoise] [--set key=value ...]
+    storybook3d build <shot.py> [--width W --height H] [--samples N] [--set key=value ...]
     storybook3d verify <page.json> [--out <other.png>]
     storybook3d repeat <shot.py> [--runs 5] [--scale 0.25] [--samples 8] [--threads 8] [--seed 0]
         [--set key=value ...] [--out-dir <dir>]
@@ -11,6 +12,10 @@ attributes, node trees, lights), renders it with Cycles on the CPU, re-encodes t
 (storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
 shot by its path inside its git repository, with the commit, a hash of every source file it used, the versions and
 every setting that affects the pixels; it holds no absolute paths.
+
+build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
+object's box on the canvas, the layout problems and the build's peak memory, in seconds rather than a render's
+minutes. It exits 0 with no layout problems, 1 with some, 2 when the shot adds no camera.
 
 verify renders the record's shot again in a new process with the record's settings, compares the hashes and adds the
 outcome to the record under "verified". It exits 0 when the image is byte-identical, 1 when it differs, 2 when it
@@ -40,6 +45,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 PACKAGE = Path(__file__).resolve().parent
 TILE = 1024
@@ -129,22 +135,34 @@ def load_shot(path):
     return mod
 
 
-def render(a):
+class Built(NamedTuple):
+    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time and deep hash."""
+    mod: object
+    W: int
+    H: int
+    samples: int
+    params: dict
+    secs: float
+    build_sha256: str
+
+
+def _build(shot, width=None, height=None, samples=None, sets=()):
+    """Build the shot in an empty scene, as render and build both do. A size or samples left None is the shot's own
+    (SIZE, SAMPLES); `sets` are "key=value" shot parameters."""
     import bpy
 
-    from . import canon, layout, scenehash
+    from . import scenehash
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.view_settings.view_transform = "AgX"
 
-    mod = load_shot(a.shot)
+    mod = load_shot(shot)
     W, H = getattr(mod, "SIZE", (3200, 1600))
-    W, H = a.width or W, a.height or H
-    samples = a.samples or getattr(mod, "SAMPLES", 64)
-    threshold = a.adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
-    params = {k: _value(v) for k, v in (s.split("=", 1) for s in a.set)}
+    W, H = width or W, height or H
+    samples = samples or getattr(mod, "SAMPLES", 64)
+    params = {k: _value(v) for k, v in (s.split("=", 1) for s in sets)}
     params.update(width=W, height=H, samples=samples)
 
     scene.render.resolution_x, scene.render.resolution_y = W, H   # so a shot can compose in pixels while it builds
@@ -152,6 +170,29 @@ def render(a):
     mod.build(params)
     build_secs = time.monotonic() - t0
     build_sha256, _ = scenehash.scene_digest()
+    return Built(mod, W, H, samples, params, build_secs, build_sha256)
+
+
+def _layout(mod, W, H):
+    """The words band the shot asks for, and its key objects' boxes and layout problems."""
+    from . import layout
+
+    words = getattr(mod, "WORDS", "top")
+    if not hasattr(mod, "key_objects"):
+        return words, {}, []
+    boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
+                                   fold=getattr(mod, "SPREAD", True))
+    return words, boxes, problems
+
+
+def render(a):
+    import bpy
+
+    from . import canon
+
+    mod, W, H, samples, params, build_secs, build_sha256 = _build(a.shot, a.width, a.height, a.samples, a.set)
+    threshold = a.adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
+    scene = bpy.context.scene
     if scene.camera is None:
         sys.exit("the shot added no camera")
 
@@ -180,13 +221,9 @@ def render(a):
     # 2 GB lower than ACCURATE; A/B on the garden, the entrance and the portrait's fuzz found no visible difference.
     c.denoising_prefilter, c.denoising_input_passes = "FAST", "RGB_ALBEDO_NORMAL"
 
-    words = getattr(mod, "WORDS", "top")
-    boxes, problems = {}, []
-    if hasattr(mod, "key_objects"):
-        boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
-                                       fold=getattr(mod, "SPREAD", True))
-        for p in problems:
-            print(f"layout: {p}", file=sys.stderr)
+    words, boxes, problems = _layout(mod, W, H)
+    for p in problems:
+        print(f"layout: {p}", file=sys.stderr)
 
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -272,6 +309,23 @@ def verify(a):
     return 0 if same else 1
 
 
+def build(a):
+    import bpy
+
+    b = _build(a.shot, a.width, a.height, a.samples, a.set)
+    if bpy.context.scene.camera is None:
+        print("the shot added no camera", file=sys.stderr)
+        return 2
+    words, boxes, problems = _layout(b.mod, b.W, b.H)
+    print(f"built in {b.secs:.1f} s; build sha256 {b.build_sha256}; canvas {b.W} x {b.H}; words {words}")
+    for label, box in boxes.items():
+        print(f"  {label}: {box}")
+    for p in problems:
+        print(f"layout: {p}")                                       # stdout: the layout is what build is for
+    print(f"peak {round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)} MB (the build alone)")
+    return 1 if problems else 0
+
+
 def repeat(a):
     out_dir = Path(a.out_dir) if a.out_dir else Path(tempfile.mkdtemp(prefix="storybook3d-repeat-"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -322,6 +376,12 @@ def main(argv=None):
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--no-denoise", action="store_true")
     r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    b = sub.add_parser("build", help="build a shot without rendering: layout boxes, problems, build hash, memory")
+    b.add_argument("shot")
+    b.add_argument("--width", type=int)
+    b.add_argument("--height", type=int)
+    b.add_argument("--samples", type=int, help="as given to render, for a shot that reads them while building")
+    b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     v = sub.add_parser("verify", help="render a record's shot again and compare the hashes")
     v.add_argument("record")
     v.add_argument("--out", help="where to write the second image (default: a temporary folder)")
@@ -338,7 +398,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "repeat" and a.runs < 2:
         ap.error("repeat needs --runs of at least 2")
-    return {"render": render, "verify": verify, "repeat": repeat}[a.cmd](a)
+    return {"render": render, "build": build, "verify": verify, "repeat": repeat}[a.cmd](a)
 
 
 if __name__ == "__main__":

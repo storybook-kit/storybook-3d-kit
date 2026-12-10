@@ -51,6 +51,32 @@ class Build(unittest.TestCase):
             self.assertTrue(again["identical"] and again["same_build"])
 
 
+class BuildOnly(unittest.TestCase):
+    """`storybook3d build` builds a shot as render does and reports its layout without rendering."""
+
+    def test_reports_what_render_records(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "tiny.png"
+            self.assertEqual(run(BIN / "storybook3d", "render", SHOT, "--out", str(out), "--threads", "2").returncode, 0)
+            rec = json.loads(out.with_suffix(".json").read_text())
+        p = run(BIN / "storybook3d", "build", SHOT)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"build sha256 {rec['build_sha256']}", p.stdout)
+        for label, box in rec["layout"]["boxes"].items():
+            self.assertIn(f"  {label}: {box}", p.stdout)
+
+    def test_layout_problems_exit_1(self):
+        p = run(BIN / "storybook3d", "build", SHOT, "--set", "bee_x=0")        # the bee in the fold strip
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("layout:", p.stdout)
+
+    def test_no_camera_exits_2(self):
+        p = subprocess.run([BIN / "storybook3d", "build", "tests/shots/nocamera.py"], cwd=ROOT, capture_output=True,
+                           text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("no camera", p.stderr)
+
+
 class Repeat(unittest.TestCase):
     """`storybook3d repeat` renders a shot in several new processes and says whether the images agree."""
 
