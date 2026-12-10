@@ -30,7 +30,7 @@ class CloverFloret(unittest.TestCase):
         keel, _ = flora.clover_floret(3.0, 0.6, hood=False)
         coarse, _ = flora.clover_floret(3.0, 0.6, flora.FloretShape(points=16, sides=12), hood=False)
         self.assertLess(len(coarse.verts), len(keel.verts))
-        thin, _ = flora.clover_floret(3.0, 0.6, flora.FloretShape(keel=(0.5, 0.25)), hood=False)
+        thin, _ = flora.clover_floret(3.0, 0.6, flora.FloretShape(keel_depth=0.25), hood=False)
         self.assertLess(np.ptp(thin.verts[:, 1]), np.ptp(keel.verts[:, 1]))  # flatter top to bottom
         np.testing.assert_allclose(np.ptp(thin.verts[:, 0]), np.ptp(keel.verts[:, 0]))
 
@@ -63,6 +63,18 @@ class CloverBall(unittest.TestCase):
         np.testing.assert_array_equal(a.verts, b.verts)
         np.testing.assert_array_equal(a.attrs["col"], b.attrs["col"])
         self.assertFalse(np.array_equal(a.verts, c.verts))
+
+    def test_the_core_and_where_the_florets_stand_come_from_the_look(self):
+        per = len(flora.clover_floret(1.0, 0.2, hood=False)[0].verts)
+        n = int((core.fib_sphere(190)[:, 2] > -0.62).sum())
+        coarse = self.head(look=flora.CloverBall(core_segments=12, core_rings=6), hood=False)
+        self.assertEqual(len(coarse.verts), n * per + len(core.uv_sphere(1.0, 12, 6).verts))
+        np.testing.assert_allclose(np.linalg.norm(coarse.verts[n * per:], axis=1), 0.5 * 4.2)
+        big = self.head(look=flora.CloverBall(core_radius=0.6), hood=False)
+        np.testing.assert_allclose(np.linalg.norm(big.verts[n * per:], axis=1), 0.6 * 4.2)
+        near, far = self.head(hood=False), self.head(look=flora.CloverBall(standoff=0.5), hood=False)
+        out = [float(np.linalg.norm(h.verts[:n * per], axis=1).max()) for h in (near, far)]
+        self.assertAlmostEqual(out[1] - out[0], (0.5 - 0.34) * 4.2, delta=0.1)   # every floret moved out
 
     def test_the_look_is_fixed_once_made(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):

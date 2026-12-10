@@ -165,11 +165,13 @@ def stage(g):
 # the clover head behind the glass (flora.clover_ball): coarser florets than the kit's (16 rings of 12 sides), each
 # with a broader banner that narrows toward its base, and warmer colours
 CLOVER = flora.CloverBall(
-    floret=flora.FloretShape(points=16, sides=12, rise=(0.11, 2.1), swell=(0.36, 0.64, 1.28, 0.72), keel=(0.5, 0.44),
-                             banner_span=(0.36, 0.70), banner=(1.10, 0.62, 0.7), taper=(0.8, 0.3), ridge=(0.04, 0.14),
-                             fold=(0.52, 0.55), grid=(10, 7), thickness=0.05),
+    floret=flora.FloretShape(points=16, sides=12, tip_rise=0.11, rise_power=2.1,
+                             swell_base=0.36, swell_gain=0.64, swell_skew=1.28, swell_round=0.72, keel_depth=0.44,
+                             banner_start=0.36, banner_length=0.70, banner_width=1.10, banner_skew=0.62,
+                             banner_round=0.7, taper_from=0.8, taper_by=0.3, banner_lift=0.04, banner_arch=0.14,
+                             fold=0.52, fold_round=0.55, banner_rows=10, banner_thickness=0.05),
     lowest=-0.6, droop=(0.12, -0.58), young=(0.86, 0.995), jitter=0.09, width=0.17, length_spread=(0.92, 1.08),
-    young_short=0.15, cream="#eaeec6", green="#bcd389", blush=("#d6ae9c", "#f2dccf"), cup="#a2c06c",
+    young_short=0.15, cream="#eaeec6", green="#bcd389", blush_base="#d6ae9c", blush_tip="#f2dccf", cup="#a2c06c",
     banner_base="#f1ecd6", banner_blush="#f0d8cb")
 
 # for the layout check: a hand from wrist to fingertips in its own frame, and his head without the hair in its own
