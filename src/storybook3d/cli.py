@@ -11,11 +11,13 @@ render builds the shot in an empty Blender scene, hashes the build deeply (story
 attributes, node trees, lights, image pixels), renders it with Cycles on the CPU, re-encodes the image without
 metadata (storybook3d.canon), writes <page>.json beside it and prints `sha256 <hash>  <file>`. The record names the
 shot by its path inside its git repository, with the commit, a hash of every source file it used, the versions and
-every setting that affects the pixels; it holds no absolute paths.
+every setting that affects the pixels; it holds no absolute paths. It exits 0 when it wrote the image and its record,
+2 when it cannot run (the shot adds no camera), and 1 with Python's traceback when the shot itself fails.
 
 build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
 object's box on the canvas, the layout problems, the shot's own picture problems and the build's peak memory, in
-seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
+seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot
+adds no camera.
 
 render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
 ("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
@@ -342,12 +344,12 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
 
 def _render_command(**kw):
     """render(**kw) as `storybook3d render` runs it: it prints `sha256 <hash>  <file>` and gives exit code 0, or
-    prints why and gives 1 when the shot adds no camera."""
+    prints why and gives 2, as build, verify and repeat do, when it cannot run (the shot adds no camera)."""
     try:
         record = render(**kw)
     except CannotRun as e:
         print(e, file=sys.stderr)
-        return 1
+        return 2
     print(f"sha256 {record['png_sha256']}  {Path(kw['out'])}")
     return 0
 
@@ -368,8 +370,8 @@ def _in_new_process(stdout=None, **kw):
 
 def verify(record_path, out=None):
     """Render the shot of the record at `record_path` (the JSON render wrote) again in a new process with the
-    record's settings, add the outcome to the record under "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
-    with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
+    record's settings, add the outcome to the record under "verified", write the record back and return it. The
+    second image goes to `out` (default a temporary folder), with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
     exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
     written before render could hide anything, and hides nothing.
 

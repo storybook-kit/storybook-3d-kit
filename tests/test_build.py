@@ -113,6 +113,14 @@ class BuildOnly(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("linked: key: lights only 'bee.only'", p.stdout)
 
+    def test_render_without_a_camera_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.run([BIN / "storybook3d", "render", "tests/shots/nocamera.py", "--out",
+                                str(Path(d) / "x.png")], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("the shot added no camera", p.stderr)
+            self.assertFalse(list(Path(d).iterdir()))
+
     def test_no_camera_exits_2(self):
         p = subprocess.run([BIN / "storybook3d", "build", "tests/shots/nocamera.py"], cwd=ROOT, capture_output=True,
                            text=True)
@@ -145,6 +153,12 @@ class Repeat(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("run 1 failed", p.stderr)
+
+    def test_a_run_that_cannot_run(self):
+        p = subprocess.run([BIN / "storybook3d", "repeat", "tests/shots/nocamera.py", "--runs", "2"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("run 1 failed: storybook3d render exited 2", p.stderr)
 
     def test_fewer_than_two_runs_is_refused(self):
         p = subprocess.run([BIN / "storybook3d", "repeat", SHOT, "--runs", "1"], cwd=ROOT, capture_output=True,
@@ -187,12 +201,12 @@ class Functions(unittest.TestCase):
 
     def test_a_new_process_takes_options_of_any_size(self):
         # 4 MB of hidden names, past any one argument the OS allows: they go on stdin. The shot adds no camera, so
-        # the render stops at once with its own exit code, which shows the options arrived.
+        # the render stops at once with its own exit code (2, cannot run), which shows the options arrived.
         with tempfile.TemporaryDirectory() as d:
             code = call(f"import subprocess\nprint(cli._in_new_process(stdout=subprocess.DEVNULL, "
                         f"shot='tests/shots/nocamera.py', "
                         f"out={str(Path(d) / 'x.png')!r}, threads=2, hide=['n' * 200] * 20000))")
-            self.assertEqual(code, 1)
+            self.assertEqual(code, 2)
 
     def test_build_and_no_camera(self):
         report = call(f"r = cli.build({SHOT!r})\n"

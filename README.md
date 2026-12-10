@@ -56,7 +56,9 @@ python3.13 -m venv .venv
 .venv/bin/storybook3d render <shot.py> --out <page.png> --threads 8 --seed 0
 ```
 
-`storybook3d render` prints `sha256 <hash>  <file>` and writes `<page>.json` beside the PNG. Options:
+`storybook3d render` prints `sha256 <hash>  <file>` and writes `<page>.json` beside the PNG. It exits 0 when it wrote
+both, 2 when it cannot run (the shot adds no camera), and 1 with Python's traceback when the shot itself fails.
+Options:
 
 | Option | Effect |
 |---|---|
@@ -85,11 +87,12 @@ keeps the list in the record as `linked`. Across fresh processes linked lamps ga
 build, so `tools/deliver.py` refuses a page that has any.
 
 The four commands are also functions in `storybook3d.cli`, for a command built on this one. Each takes a shot (verify
-the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its record and
-returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record_path, out=None)`
-returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the runs
-that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
-run that failed); `main()` is a thin wrapper that prints and exits as the commands always have.
+the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its
+record and returns the record, `build(shot, ...)` returns the report `storybook3d build` prints,
+`verify(record_path, out=None)` returns the record with its `verified` entry, and `repeat(shot, ...)` returns each
+different result with the runs that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
+run that failed), which each command reports with exit code 2; `main()` is a thin wrapper that prints and exits as
+the commands do.
 
 - `render(..., cli="storybook3d", versions=None)`: the command name the record gives, and the caller's own packages
   to record beside storybook3d.
