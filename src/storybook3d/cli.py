@@ -14,8 +14,8 @@ shot by its path inside its git repository, with the commit, a hash of every sou
 every setting that affects the pixels; it holds no absolute paths.
 
 build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
-object's box on the canvas, the layout problems and the build's peak memory, in seconds rather than a render's
-minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
+object's box on the canvas, the layout problems, the shot's own picture problems and the build's peak memory, in
+seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
 
 render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
 ("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
@@ -355,16 +355,20 @@ def _render_command(**kw):
 def _in_new_process(stdout=None, **kw):
     """Run render(**kw) in a new Python process, as `storybook3d render` would, and return its exit code. verify and
     repeat render this way because a scene can render differently in a new process than in the one that built it
-    first. The options go as JSON, so verify can repeat any render a record describes, including one that a command
-    built on this one made with options `storybook3d render` does not have."""
+    first. The options go as JSON on the child's stdin, so verify can repeat any render a record describes, including
+    one that a command built on this one made with options `storybook3d render` does not have, however many names it
+    hid. Raises CannotRun when the process cannot be started."""
     code = ("import json, sys; from storybook3d.cli import _render_command; "
-            "sys.exit(_render_command(**json.loads(sys.argv[1])))")
-    return subprocess.run([sys.executable, "-c", code, json.dumps(kw)], stdout=stdout).returncode
+            "sys.exit(_render_command(**json.load(sys.stdin)))")
+    try:
+        return subprocess.run([sys.executable, "-c", code], input=json.dumps(kw).encode(), stdout=stdout).returncode
+    except OSError as e:
+        raise CannotRun(f"could not start a new process to render in: {e}") from e
 
 
-def verify(record, out=None):
-    """Render a record's shot again in a new process with the record's settings, add the outcome to the record under
-    "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
+def verify(record_path, out=None):
+    """Render the shot of the record at `record_path` (the JSON render wrote) again in a new process with the
+    record's settings, add the outcome to the record under "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
     with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
     exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
     written before render could hide anything, and hides nothing.
@@ -372,7 +376,7 @@ def verify(record, out=None):
     The shot is looked for in the record's git repository, then under the current folder. Raises CannotRun when it
     is not found, when the source files no longer hash to the record's source_sha256 (the record names the commit
     to check out), or when the render fails."""
-    rec_path = Path(record)
+    rec_path = Path(record_path)
     rec = json.loads(rec_path.read_text())
     src = rec["source"]
     top = _git(rec_path.parent, "rev-parse", "--show-toplevel")

@@ -85,8 +85,8 @@ keeps the list in the record as `linked`. Across fresh processes linked lamps ga
 build, so `tools/deliver.py` refuses a page that has any.
 
 The four commands are also functions in `storybook3d.cli`, for a command built on this one. Each takes a shot (verify
-a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its record and
-returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record, out=None)`
+the path of a record) and the command's options as keyword arguments: `render(shot, out, ...)` writes the PNG and its record and
+returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record_path, out=None)`
 returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the runs
 that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
 run that failed); `main()` is a thin wrapper that prints and exits as the commands always have.

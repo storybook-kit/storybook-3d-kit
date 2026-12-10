@@ -167,7 +167,7 @@ class Functions(unittest.TestCase):
             self.assertEqual(rec["versions"]["film3d"], "0.1.0")
             self.assertIn("storybook3d", rec["versions"])
             self.assertEqual(rec["layout"]["picture_problems"], ["bee: 11 px wide, under a third of the 160 px canvas"])
-            again = call(f"print(json.dumps(cli.verify({str(out.with_suffix('.json'))!r})))")
+            again = call(f"print(json.dumps(cli.verify(record_path={str(out.with_suffix('.json'))!r})))")
             self.assertTrue(again["verified"]["identical"] and again["verified"]["same_build"])
             self.assertEqual(again, json.loads(out.with_suffix(".json").read_text()))
 
@@ -184,6 +184,15 @@ class Functions(unittest.TestCase):
             p = run(BIN / "storybook3d", "verify", str(hid.with_suffix(".json")))
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn("IDENTICAL", p.stdout)
+
+    def test_a_new_process_takes_options_of_any_size(self):
+        # 4 MB of hidden names, past any one argument the OS allows: they go on stdin. The shot adds no camera, so
+        # the render stops at once with its own exit code, which shows the options arrived.
+        with tempfile.TemporaryDirectory() as d:
+            code = call(f"import subprocess\nprint(cli._in_new_process(stdout=subprocess.DEVNULL, "
+                        f"shot='tests/shots/nocamera.py', "
+                        f"out={str(Path(d) / 'x.png')!r}, threads=2, hide=['n' * 200] * 20000))")
+            self.assertEqual(code, 1)
 
     def test_build_and_no_camera(self):
         report = call(f"r = cli.build({SHOT!r})\n"
