@@ -64,6 +64,7 @@ x 1390–1610) and reports the open share of each page's words band; a spread is
 
 `tools/q` puts the job in a machine-wide queue for heavy work when one is configured (`$HEAVY_QUEUE`, or an
 untracked `.heavy-queue` file holding the queue script's path), and otherwise runs it directly. A shot module defines
-`build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS` and `key_objects()` (see `cli.py`). The record
-(`page.json`) holds the shot's repository-relative path, commit, a hash of every source file used, all settings, the
-versions, the layout check and both image hashes; it holds no absolute paths.
+`build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and `picture_problems(W, H)` (see
+`cli.py`). The record (`page.json`) holds the command that wrote it, the shot's repository-relative path, commit, a
+hash of every source file used, all settings (with the view transform, look and exposure the shot chose), the
+versions, the layout check with the shot's picture problems, and both image hashes; it holds no absolute paths.

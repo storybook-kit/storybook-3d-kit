@@ -24,7 +24,8 @@ character, place and story in this repository is invented.
 - **Record:** each render writes a JSON record beside the PNG. It holds the sha256 of the file and of its pixels, a
   deep hash of the built scene (`storybook3d.scenehash`: topology order, attributes, node trees, lights), the shot's
   path inside its repository with the commit and a hash of every source file it imported, every setting that
-  affects the pixels, and the versions. It holds no absolute paths.
+  affects the pixels (with the view transform, look and exposure the shot chose), the versions, and the command that
+  wrote it (`cli`). It holds no absolute paths.
 - **Proof:** `storybook3d verify <record>` renders the record's shot again in a fresh process and compares both the
   scene hash and the image. `storybook3d repeat <shot>` renders a shot small in several fresh processes and checks
   they agree: a scene can give two pictures in two processes, so one verify can pass by luck.
@@ -76,8 +77,8 @@ and replaces any `run<N>.png` and `run<N>.json` already in a reused `--out-dir`.
 
 `storybook3d build <shot.py>` (`--width`, `--height`, `--samples` and `--set` as for render) builds the shot as render
 does and stops. It prints the build time, the build's sha256, the canvas and words band, each key object's box, the
-layout problems and the build's peak memory, and exits 0 with no layout problems, 1 with some and 2 when the shot
-adds no camera.
+layout problems, the shot's own picture problems and the build's peak memory, and exits 0 with no layout or picture
+problems, 1 with some and 2 when the shot adds no camera.
 
 `render` and `build` name every lamp whose light or shadow is linked to a collection (`linked: ...`), and `render`
 keeps the list in the record as `linked`. Across fresh processes linked lamps gave two different pictures from one
@@ -88,7 +89,10 @@ a record) and the command's options as keyword arguments: `render(shot, out, ...
 returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record, out=None)`
 returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the runs
 that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
-run that failed); `main()` is a thin wrapper that prints and exits as the commands always have.
+run that failed); `main()` is a thin wrapper that prints and exits as the commands always have. `render` also takes
+`cli`, the command name the record gives (default `storybook3d`), and `versions`, the caller's own packages to record
+beside storybook3d. `build`'s report adds `parts`: what each datablock (`object:<name>`, `material:<name>`, ...)
+contributes to the build's sha256, so two builds can be compared part by part.
 
 ## Shots
 
@@ -102,6 +106,7 @@ optionally:
 | `WORDS = "top"` | where a picture book's words go: `"top"`, `"bottom"` or `None` |
 | `SPREAD = True` | a two-page spread, checked for the fold strip |
 | `key_objects()` | `{label: object}`, checked against the fold strip, the words band and the edges |
+| `picture_problems(W, H)` | the shot's own checks of the built picture on a W x H canvas, as a list of problems; `render` and `build` print them (`picture: ...`) and record them with the layout problems |
 
 `params` holds the `--set` values. `examples/` has small shots that each show one part of the kit, and
 `tests/shots/tiny.py` is the smallest complete one.

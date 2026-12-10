@@ -18,7 +18,7 @@ Run every command from the repository's root. The kit is the Python package
   `rescale_materials`, `lift`, `shade_by`) and painted shadow (`Occluder`, `Silhouette`, `shadow_share`,
   `paint_dark`, `shade_under`).
 - `src/storybook3d/cli.py` docstring: what a shot module defines (`build(params)`, `SIZE`, `SAMPLES`, `WORDS`,
-  `SPREAD`, `key_objects()`).
+  `SPREAD`, `key_objects()`, `picture_problems(W, H)`).
 - Worked example: `examples/clover_portrait.py` with `src/storybook3d/cast/bee.py` (Clover, from the comparison).
 
 ## Rules

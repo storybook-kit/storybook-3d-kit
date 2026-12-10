@@ -1,6 +1,7 @@
 """The round trip on a small shot (tests/shots/tiny.py), each step in a fresh process as a reader would run it:
 the scene builds to the same deep hash twice, renders with a complete record, and `storybook3d verify` reproduces
 the image byte for byte."""
+import hashlib
 import json
 import os
 import re
@@ -54,11 +55,30 @@ class Build(unittest.TestCase):
             self.assertEqual(rec["source"]["path"], SHOT)
             self.assertNotIn(str(Path.home()), out.with_suffix(".json").read_text())
             self.assertEqual(rec["layout"]["problems"], [])
+            self.assertEqual(rec["layout"]["picture_problems"], [])
+            self.assertEqual(rec["cli"], "storybook3d")
+            s = rec["settings"]                                     # as the shot left them (kit.look)
+            self.assertEqual((s["view_transform"], s["look"], s["exposure"]), ("Khronos PBR Neutral", "None", 0.0))
             p = run(BIN / "storybook3d", "verify", str(out.with_suffix(".json")))
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn("IDENTICAL", p.stdout)
             again = json.loads(out.with_suffix(".json").read_text())["verified"]
             self.assertTrue(again["identical"] and again["same_build"])
+
+    def test_a_record_from_before_cli_and_exposure_verifies(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "tiny.png"
+            self.assertEqual(run(BIN / "storybook3d", "render", SHOT, "--out", str(out), "--threads", "2").returncode, 0)
+            path = out.with_suffix(".json")
+            rec = json.loads(path.read_text())
+            for key in ("cli", "hidden"):
+                rec.pop(key, None)
+            rec["settings"].pop("exposure")
+            rec["layout"].pop("picture_problems")
+            path.write_text(json.dumps(rec, indent=2))
+            p = run(BIN / "storybook3d", "verify", str(path))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("IDENTICAL", p.stdout)
 
 
 class BuildOnly(unittest.TestCase):
@@ -81,6 +101,12 @@ class BuildOnly(unittest.TestCase):
         p = run(BIN / "storybook3d", "build", SHOT, "--set", "bee_x=0")        # the bee in the fold strip
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("layout:", p.stdout)
+
+    def test_picture_problems_exit_1(self):
+        p = run(BIN / "storybook3d", "build", "tests/shots/picture.py")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("picture: bee: 11 px wide, under a third of the 160 px canvas", p.stdout)
+        self.assertNotIn("layout:", p.stdout)
 
     def test_names_linked_lamps(self):
         p = run(BIN / "storybook3d", "build", "tests/shots/linked.py")
@@ -132,10 +158,15 @@ class Functions(unittest.TestCase):
 
     def test_render_and_verify(self):
         with tempfile.TemporaryDirectory() as d:
-            out = Path(d) / "tiny.png"
-            rec = call(f"print(json.dumps(cli.render({SHOT!r}, {str(out)!r}, threads=2, sets=['seed=3'])))")
+            out = Path(d) / "picture.png"
+            rec = call(f"print(json.dumps(cli.render('tests/shots/picture.py', {str(out)!r}, threads=2, "
+                       "sets=['seed=3'], cli='film3d', versions={'film3d': '0.1.0'})))")
             self.assertEqual(rec, json.loads(out.with_suffix(".json").read_text()))
             self.assertEqual(rec["source"]["shot_params"], {"seed": 3})
+            self.assertEqual(rec["cli"], "film3d")
+            self.assertEqual(rec["versions"]["film3d"], "0.1.0")
+            self.assertIn("storybook3d", rec["versions"])
+            self.assertEqual(rec["layout"]["picture_problems"], ["bee: 11 px wide, under a third of the 160 px canvas"])
             again = call(f"print(json.dumps(cli.verify({str(out.with_suffix('.json'))!r})))")
             self.assertTrue(again["verified"]["identical"] and again["verified"]["same_build"])
             self.assertEqual(again, json.loads(out.with_suffix(".json").read_text()))
@@ -150,6 +181,16 @@ class Functions(unittest.TestCase):
         self.assertEqual(report["layout"]["problems"], [])
         self.assertIn("bee", report["layout"]["boxes"])
         self.assertEqual(report["no camera"], "the shot added no camera")
+        parts = report["parts"]                                     # what build_sha256 is made of, part by part
+        self.assertIn("object:camera", parts)
+        self.assertIn("material:floor", parts)
+        top = hashlib.sha256("".join(f"{k}={parts[k]}\n" for k in sorted(parts)).encode()).hexdigest()
+        self.assertEqual(top, report["build_sha256"])
+
+    def test_versions_only_add(self):
+        said = call(f"try:\n    cli.render({SHOT!r}, 'unused.png', versions={{'bpy': '0'}})\n"
+                    "except ValueError as e:\n    print(json.dumps(str(e)))")
+        self.assertIn("bpy", said)
 
     def test_repeat(self):
         with tempfile.TemporaryDirectory() as d:

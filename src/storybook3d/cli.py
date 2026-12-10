@@ -15,7 +15,7 @@ every setting that affects the pixels; it holds no absolute paths.
 
 build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
 object's box on the canvas, the layout problems and the build's peak memory, in seconds rather than a render's
-minutes. It exits 0 with no layout problems, 1 with some, 2 when the shot adds no camera.
+minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
 
 render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
 ("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
@@ -33,6 +33,9 @@ runs gave each result (image and build) and where the runs are kept, and exits 0
 
 render, build, verify and repeat are also functions of this module, for a command built on this one: each takes a
 shot (verify a record) and options, and returns the record or a report. main() is a thin argparse wrapper over them.
+The record names the command that wrote it ("cli", "storybook3d" unless the caller names its own) and holds the
+caller's own package beside storybook3d under "versions" when the caller adds it. build's report lists what each
+datablock contributes to the build's hash ("parts", from storybook3d.scenehash.scene_digest).
 
 A shot module defines build(params) and may define:
   SIZE = (3200, 1600)        canvas size in pixels (--width/--height override)
@@ -40,6 +43,8 @@ A shot module defines build(params) and may define:
   WORDS = "top"              where the words go: "top", "bottom" or None
   SPREAD = True              a two-page spread (checked for the fold strip); False for a single picture
   key_objects() -> {label: object or [objects]}   checked against the fold strip, the words band and the edges
+  picture_problems(W, H) -> [str]   the shot's own checks of the built picture on a W x H canvas; render and build
+                             print them ("picture: ...") and record them with the layout problems
 params holds the --set values plus width, height and samples.
 """
 import argparse
@@ -150,7 +155,8 @@ class CannotRun(Exception):
 
 
 class Built(NamedTuple):
-    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time and deep hash."""
+    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time, the deep hash and
+    each part's hash."""
     mod: object
     W: int
     H: int
@@ -158,6 +164,7 @@ class Built(NamedTuple):
     params: dict
     secs: float
     build_sha256: str
+    parts: dict
 
 
 def _build(shot, width=None, height=None, samples=None, sets=()):
@@ -183,20 +190,22 @@ def _build(shot, width=None, height=None, samples=None, sets=()):
     t0 = time.monotonic()
     mod.build(params)
     build_secs = time.monotonic() - t0
-    build_sha256, _ = scenehash.scene_digest()
-    return Built(mod, W, H, samples, params, build_secs, build_sha256)
+    build_sha256, parts = scenehash.scene_digest()
+    return Built(mod, W, H, samples, params, build_secs, build_sha256, parts)
 
 
 def _layout(mod, W, H):
-    """The words band the shot asks for, and its key objects' boxes and layout problems."""
+    """The words band the shot asks for, its key objects' boxes and layout problems, and the problems the shot's
+    own picture_problems(W, H) finds, when it defines one."""
     from . import layout
 
     words = getattr(mod, "WORDS", "top")
-    if not hasattr(mod, "key_objects"):
-        return words, {}, []
-    boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
-                                   fold=getattr(mod, "SPREAD", True))
-    return words, boxes, problems
+    boxes, problems = {}, []
+    if hasattr(mod, "key_objects"):
+        boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
+                                       fold=getattr(mod, "SPREAD", True))
+    picture = list(mod.picture_problems(W, H)) if hasattr(mod, "picture_problems") else []
+    return {"words": words, "boxes": boxes, "problems": problems, "picture_problems": picture}
 
 
 def _linked(scene):
@@ -220,7 +229,7 @@ def _peak_mb():
 
 
 def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=None, adaptive_threshold=None,
-           threads=8, seed=0, denoise=True, sets=()):
+           threads=8, seed=0, denoise=True, sets=(), cli="storybook3d", versions=None):
     """Build the shot in an empty scene, render it with Cycles on the CPU to the PNG `out`, write the record beside
     it as <out>.json, and return the record (a dict).
 
@@ -228,13 +237,19 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     scale renders at a fraction of that size, for previews; crop is [x, y, w, h] in full-size pixels; sets are
     "key=value" shot parameters, as --set takes them. Settings the shot makes in build() (view transform, look,
     exposure, bounces) stay as it made them: render sets only the ones below, which fix the pixels, after the
-    build. The layout problems and linked lamps are printed to stderr before the render starts, since a full-size
-    render takes minutes. Raises CannotRun when the shot adds no camera."""
+    build, and the record keeps the view transform, look and exposure the shot left. `cli` names the command in the
+    record, and `versions` ({package: version}) adds the caller's own packages to the record's versions. The layout
+    and picture problems and the linked lamps are printed to stderr before the render starts, since a full-size
+    render takes minutes. Raises CannotRun when the shot adds no camera, and ValueError when `versions` names a
+    package the record already holds."""
     import bpy
 
     from . import __version__, canon
 
-    mod, W, H, samples, params, build_secs, build_sha256 = _build(shot, width, height, samples, sets)
+    clash = sorted(set(versions or {}) & {"bpy", "bpy_build", "python", "numpy", "pillow", "storybook3d"})
+    if clash:
+        raise ValueError(f"versions adds the caller's packages; {', '.join(clash)} the record holds already")
+    mod, W, H, samples, params, build_secs, build_sha256, _ = _build(shot, width, height, samples, sets)
     threshold = adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
     scene = bpy.context.scene
     if scene.camera is None:
@@ -265,9 +280,11 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     # 2 GB lower than ACCURATE; A/B on the garden, the entrance and the portrait's fuzz found no visible difference.
     c.denoising_prefilter, c.denoising_input_passes = "FAST", "RGB_ALBEDO_NORMAL"
 
-    words, boxes, problems = _layout(mod, W, H)
-    for p in problems:
+    layout = _layout(mod, W, H)
+    for p in layout["problems"]:
         print(f"layout: {p}", file=sys.stderr)
+    for p in layout["picture_problems"]:
+        print(f"picture: {p}", file=sys.stderr)
     linked = _linked(scene)
     for line in linked:
         print(f"linked: {line}", file=sys.stderr)
@@ -283,6 +300,7 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
         hashes = canon.canonicalize(str(raw), str(out))
 
     record = {
+        "cli": cli,
         "image": out.name,
         "png_sha256": hashes["png_sha256"],
         "pixels_sha256": hashes["pixels_sha256"],
@@ -293,12 +311,13 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
         "settings": {"width": W, "height": H, "scale": scale, "crop": list(crop) if crop else None,
                      "samples": samples, "adaptive_threshold": threshold, "seed": seed, "threads": threads,
                      "tile_size": TILE, "denoiser": DENOISER if denoise else None,
-                     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look},
+                     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look,
+                     "exposure": round(scene.view_settings.exposure, 6)},
         "versions": {"bpy": bpy.app.version_string, "bpy_build": bpy.app.build_hash.decode()
                      if isinstance(bpy.app.build_hash, bytes) else bpy.app.build_hash,
                      "python": sys.version.split()[0], "numpy": __import__("numpy").__version__,
-                     "pillow": __import__("PIL").__version__, "storybook3d": __version__},
-        "layout": {"words": words, "boxes": boxes, "problems": problems},
+                     "pillow": __import__("PIL").__version__, "storybook3d": __version__, **(versions or {})},
+        "layout": layout,
         "linked": linked,
         "seconds": {"build": round(build_secs, 1), "render": round(secs, 1)},
         "peak_rss_mb": _peak_mb(),
@@ -374,18 +393,19 @@ def verify(record, out=None):
 def build(shot, *, width=None, height=None, samples=None, sets=()):
     """Build the shot as render would and stop there, in seconds rather than a render's minutes, and return a report
     (a dict) of what render would record about the build: the canvas, build_sha256, the layout (the words band, each
-    key object's box on the canvas and the layout problems), the linked lamps, the build time and the peak memory.
-    The options are render's. Raises CannotRun when the shot adds no camera."""
+    key object's box on the canvas, the layout problems and the shot's picture problems), the linked lamps, the build
+    time and the peak memory. "parts" adds what render does not record: what each datablock contributes to
+    build_sha256 ({"object:<name>": sha256, "material:<name>": ...}, from scenehash.scene_digest), so two builds
+    can be diffed part by part. The options are render's. Raises CannotRun when the shot adds no camera."""
     import bpy
 
     b = _build(shot, width, height, samples, sets)
     scene = bpy.context.scene
     if scene.camera is None:
         raise CannotRun("the shot added no camera")
-    words, boxes, problems = _layout(b.mod, b.W, b.H)
-    return {"canvas": [b.W, b.H], "build_sha256": b.build_sha256,
-            "layout": {"words": words, "boxes": boxes, "problems": problems}, "linked": _linked(scene),
-            "seconds": {"build": round(b.secs, 1)}, "peak_rss_mb": _peak_mb()}
+    return {"canvas": [b.W, b.H], "build_sha256": b.build_sha256, "parts": b.parts,
+            "layout": _layout(b.mod, b.W, b.H), "linked": _linked(scene), "seconds": {"build": round(b.secs, 1)},
+            "peak_rss_mb": _peak_mb()}
 
 
 def repeat(shot, *, runs=5, scale=0.25, samples=8, threads=8, seed=0, sets=(), out_dir=None):
@@ -431,10 +451,12 @@ def _build_command(a):
         print(f"  {label}: {box}")
     for p in lay["problems"]:
         print(f"layout: {p}")                                       # stdout: the layout is what build is for
+    for p in lay["picture_problems"]:
+        print(f"picture: {p}")
     for line in report["linked"]:
         print(f"linked: {line}")
     print(f"peak {report['peak_rss_mb']} MB (the build alone)")
-    return 1 if lay["problems"] else 0
+    return 1 if lay["problems"] or lay["picture_problems"] else 0
 
 
 def _verify_command(a):
