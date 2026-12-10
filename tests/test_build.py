@@ -70,6 +70,12 @@ class BuildOnly(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("layout:", p.stdout)
 
+    def test_no_camera_exits_2(self):
+        p = subprocess.run([BIN / "storybook3d", "build", "tests/shots/nocamera.py"], cwd=ROOT, capture_output=True,
+                           text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("no camera", p.stderr)
+
 
 class Repeat(unittest.TestCase):
     """`storybook3d repeat` renders a shot in several new processes and says whether the images agree."""

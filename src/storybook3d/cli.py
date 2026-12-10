@@ -2,7 +2,7 @@
 
     storybook3d render <shot.py> --out <page.png> [--width W --height H] [--scale 0.25] [--crop x,y,w,h]
         [--samples N] [--adaptive-threshold T] [--threads 8] [--seed 0] [--no-denoise] [--set key=value ...]
-    storybook3d build <shot.py> [--width W --height H] [--set key=value ...]
+    storybook3d build <shot.py> [--width W --height H] [--samples N] [--set key=value ...]
     storybook3d verify <page.json> [--out <other.png>]
     storybook3d repeat <shot.py> [--runs 5] [--scale 0.25] [--samples 8] [--threads 8] [--seed 0]
         [--set key=value ...] [--out-dir <dir>]
@@ -45,6 +45,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 PACKAGE = Path(__file__).resolve().parent
 TILE = 1024
@@ -134,9 +135,20 @@ def load_shot(path):
     return mod
 
 
-def _build(a):
-    """Build a's shot in an empty scene, as render and build both do. Returns the module, the canvas size, the
-    samples, the shot's parameters, the build time and the build's deep hash."""
+class Built(NamedTuple):
+    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time and deep hash."""
+    mod: object
+    W: int
+    H: int
+    samples: int
+    params: dict
+    secs: float
+    build_sha256: str
+
+
+def _build(shot, width=None, height=None, samples=None, sets=()):
+    """Build the shot in an empty scene, as render and build both do. A size or samples left None is the shot's own
+    (SIZE, SAMPLES); `sets` are "key=value" shot parameters."""
     import bpy
 
     from . import scenehash
@@ -146,11 +158,11 @@ def _build(a):
     scene.render.engine = "CYCLES"
     scene.view_settings.view_transform = "AgX"
 
-    mod = load_shot(a.shot)
+    mod = load_shot(shot)
     W, H = getattr(mod, "SIZE", (3200, 1600))
-    W, H = a.width or W, a.height or H
-    samples = getattr(a, "samples", None) or getattr(mod, "SAMPLES", 64)      # build has no --samples
-    params = {k: _value(v) for k, v in (s.split("=", 1) for s in a.set)}
+    W, H = width or W, height or H
+    samples = samples or getattr(mod, "SAMPLES", 64)
+    params = {k: _value(v) for k, v in (s.split("=", 1) for s in sets)}
     params.update(width=W, height=H, samples=samples)
 
     scene.render.resolution_x, scene.render.resolution_y = W, H   # so a shot can compose in pixels while it builds
@@ -158,7 +170,7 @@ def _build(a):
     mod.build(params)
     build_secs = time.monotonic() - t0
     build_sha256, _ = scenehash.scene_digest()
-    return mod, W, H, samples, params, build_secs, build_sha256
+    return Built(mod, W, H, samples, params, build_secs, build_sha256)
 
 
 def _layout(mod, W, H):
@@ -178,7 +190,7 @@ def render(a):
 
     from . import canon
 
-    mod, W, H, samples, params, build_secs, build_sha256 = _build(a)
+    mod, W, H, samples, params, build_secs, build_sha256 = _build(a.shot, a.width, a.height, a.samples, a.set)
     threshold = a.adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
     scene = bpy.context.scene
     if scene.camera is None:
@@ -300,16 +312,16 @@ def verify(a):
 def build(a):
     import bpy
 
-    mod, W, H, _, _, build_secs, build_sha256 = _build(a)
+    b = _build(a.shot, a.width, a.height, a.samples, a.set)
     if bpy.context.scene.camera is None:
         print("the shot added no camera", file=sys.stderr)
         return 2
-    words, boxes, problems = _layout(mod, W, H)
-    print(f"built in {build_secs:.1f} s; build sha256 {build_sha256}; canvas {W} x {H}; words {words}")
+    words, boxes, problems = _layout(b.mod, b.W, b.H)
+    print(f"built in {b.secs:.1f} s; build sha256 {b.build_sha256}; canvas {b.W} x {b.H}; words {words}")
     for label, box in boxes.items():
         print(f"  {label}: {box}")
     for p in problems:
-        print(f"layout: {p}")
+        print(f"layout: {p}")                                       # stdout: the layout is what build is for
     print(f"peak {round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)} MB (the build alone)")
     return 1 if problems else 0
 
@@ -368,6 +380,7 @@ def main(argv=None):
     b.add_argument("shot")
     b.add_argument("--width", type=int)
     b.add_argument("--height", type=int)
+    b.add_argument("--samples", type=int, help="as given to render, for a shot that reads them while building")
     b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     v = sub.add_parser("verify", help="render a record's shot again and compare the hashes")
     v.add_argument("record")

@@ -74,6 +74,11 @@ example when the source files no longer match the record). `storybook3d repeat` 
 and build, 1 when they differ and 2 when a run fails or fewer than 2 runs are asked for. It says where the runs are,
 and replaces any `run<N>.png` and `run<N>.json` already in a reused `--out-dir`.
 
+`storybook3d build <shot.py>` (`--width`, `--height`, `--samples` and `--set` as for render) builds the shot as render
+does and stops. It prints the build time, the build's sha256, the canvas and words band, each key object's box, the
+layout problems and the build's peak memory, and exits 0 with no layout problems, 1 with some and 2 when the shot
+adds no camera.
+
 ## Shots
 
 A shot is a Python module that defines `build(params)`, which builds the scene in an empty Blender file, and
