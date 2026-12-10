@@ -19,8 +19,10 @@ keeps its words band calm by setting the highest elevation below the band (frame
 
 Lamps a page aims itself, each set by what arrives on its axis, in the sun lamp's units (sun=) or as a share of a
 bright studio key (studio=, as sets.hive.LIGHT's levels):
-  lamp(name, at, to, size, color, sun= or studio=)    a soft disc lamp
-  spot(name, at, to, color, sun= or studio=, cone=)   a spot lamp that lights only what is inside its cone
+  lamp(name, at, to, color, size=, sun= or studio=, spread=)   a soft disc lamp
+  spot(name, at, to, color, sun= or studio=, cone=)             a spot lamp that lights only what is inside its cone
+The two take the same arguments in the same places. spread (lamp) and cone (spot) both say how wide the light
+opens, in degrees: a disc lamp's spread fades its edge, a spot's cone cuts it.
   shade_lift(targets, amount)   no lamp: something that sits in shade and must still read (a trunk under its own
                                 crown) glows a little in its own colour
 Neither lamp is linked to objects. Linked lamps gave two different pictures from one build across fresh processes,
@@ -207,7 +209,9 @@ def _feed(tree, source, socket):
 def shade_lift(targets, amount):
     """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): every
     Principled BSDF in the targets' materials emits its own base colour (what is linked into its base colour, when
-    something is) at `amount` times that colour, as a broad bounce of light would show it. Paint, not a lamp: each
+    something is) at `amount` times that colour, as a broad bounce of light would show it. amount, above 0: the
+    emission strength, a share of the base colour; at 1.0 the thing shows its own colour as fully as a sun lamp of
+    strength pi shining square on it would (0.3 is about a sun of 0.94). Paint, not a lamp: each
     material is set not to be sampled as a light (emission_sampling "NONE"), so the lift costs nothing in noise or
     memory, and nothing is linked.
 
@@ -215,8 +219,11 @@ def shade_lift(targets, amount):
     collections' included, such as a tree's '<name>.wood'), or a list of these. Each material is lifted once, in the
     order first met; a collection's objects are taken by name. Every object that shares a lifted material lifts too.
     A shader that already emits (the apple tree's ember glow, or an earlier lift) keeps that and the lift is added
-    to it; its own glow is then not sampled as a light either. Raises ValueError, before changing anything, for a
+    to it; its own glow is then not sampled as a light either. A second call on a material adds to the first (two
+    lifts of 0.2 make one of 0.4). Raises ValueError, before changing anything, for an amount not above 0 or a
     material with no Principled BSDF in its node tree (node groups are not searched). Returns the materials lifted."""
+    if not amount > 0.0:
+        raise ValueError(f"shade_lift: amount must be above 0, not {amount}")
     mats = _materials(targets)
     for m in mats:
         if not (m.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes)):
@@ -253,8 +260,13 @@ def _on_axis(at, to, sun, studio, point):
     lamp rather than a disc."""
     if (sun is None) == (studio is None):
         raise ValueError("give one of sun and studio: what arrives on the lamp's axis, in one of the two units")
+    level = sun if sun is not None else studio
+    if not level > 0.0:
+        raise ValueError(f"what arrives on the lamp's axis must be above 0, not {level}")
     d = np.asarray(at, np.float64) - np.asarray(to, np.float64)
     dd = float(d @ d)
+    if dd == 0.0:
+        raise ValueError("a lamp cannot stand on the point it is aimed at")
     # a disc lamp of P watts gives on its axis what a sun lamp of P / (pi D**2) gives, a point or spot lamp what a
     # disc lamp of P / 4 gives (Cycles 5.3, measured against a sun lamp on a white plane)
     if studio is not None:
@@ -262,7 +274,7 @@ def _on_axis(at, to, sun, studio, point):
     return (4.0 * math.pi * dd * sun) if point else (sun * math.pi * dd)
 
 
-def lamp(name, at, to, size, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, spread=180.0, glossy=True, specular=1.0,
+def lamp(name, at, to, color=(1.0, 1.0, 1.0), *, size, sun=None, studio=None, spread=180.0, glossy=True, specular=1.0,
          camera=False, collection=None):
     """A soft disc lamp `size` units across at `at`, aimed at `to`, set by what arrives at `to` on its axis. Give one
     of:
@@ -270,12 +282,14 @@ def lamp(name, at, to, size, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, sp
               sun * pi * D**2 watts, D units off);
       studio  a share of a bright studio key, as sets.hive.LIGHT's levels are (STUDIO * D**2 * studio watts; a level
               of 1 is a sun of about 6.4).
-    spread: degrees. Cycles keeps a disc lamp's power when its spread narrows, which makes it brighter on its axis by
+    spread: how wide the light opens, in degrees, above 0 and up to 180 (spot's cone is the same idea). Cycles keeps a disc lamp's power when its spread narrows, which makes it brighter on its axis by
     tan(s) / (tan(s) - s) for half the spread s (about 54 times at 27 degrees); the power is divided by that, so what
     arrives on the axis does not depend on the spread (within 4 % down to 27 degrees, measured). glossy: whether
     shiny surfaces see the lamp (its highlight and its image); specular: the lamp's specular factor; camera: whether
     the camera sees its disc (Blender's default for a lamp: no). Not linked to objects (see the module docstring).
     Returns the lamp object."""
+    if not 0.0 < spread <= 180.0:
+        raise ValueError(f"spread must lie in (0, 180] degrees, not {spread}")
     power = _on_axis(at, to, sun, studio, point=False)
     h = math.radians(spread) / 2.0
     gain = 1.0 if spread > 179.0 else math.tan(h) / (math.tan(h) - h)
@@ -288,7 +302,8 @@ def lamp(name, at, to, size, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, sp
 def spot(name, at, to, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, cone=30.0, blend=0.5, soft=0.0, glossy=True,
          specular=1.0, camera=False, collection=None):
     """A spot lamp at `at` aimed at `to` that lights only what is inside its cone, `cone` degrees across with its
-    edge faded over the share `blend` of it, set by what arrives at `to` on its axis in the units lamp() takes: sun
+    edge faded over the share `blend` of it (cone above 0 and up to 180, as lamp's spread; blend from 0 to 1), set by
+    what arrives at `to` on its axis in the units lamp() takes: sun
     (a spot of 4 pi D**2 sun watts, D units off) or studio (4 STUDIO D**2 studio watts). A point or spot lamp of P
     watts gives on its axis what a disc lamp of P / 4 gives. soft: the lamp's radius in units (the softness of its
     shadows). glossy, specular, camera: as lamp() takes them.
@@ -298,15 +313,14 @@ def spot(name, at, to, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, cone=30.
     D tan(cone / 2) + soft. A lamp whose radius is as large as its cone's reach lights its target with a share of
     what was asked and spills far outside the cone. Not linked to objects (see the module docstring). Returns the
     lamp object."""
-    L = bpy.data.lights.new(name, "SPOT")
-    L.energy = _on_axis(at, to, sun, studio, point=True)
-    L.color = color
-    L.spot_size, L.spot_blend, L.shadow_soft_size = math.radians(cone), blend, soft
-    L.specular_factor = specular
-    ob = kit.add_object(name, L, collection)
-    ob.location = tuple(float(v) for v in at)
-    kit.aim(ob, tuple(float(v) for v in to))
-    ob.visible_glossy = glossy
+    if not 0.0 < cone <= 180.0:
+        raise ValueError(f"cone must lie in (0, 180] degrees, not {cone}")
+    if not 0.0 <= blend <= 1.0:
+        raise ValueError(f"blend must lie in [0, 1], not {blend}")
+    if soft < 0.0:
+        raise ValueError(f"soft must not be below 0, not {soft}")
+    ob = kit.spot_light(name, tuple(float(v) for v in at), tuple(float(v) for v in to),
+                        _on_axis(at, to, sun, studio, point=True), color, cone, blend, soft, collection, specular, glossy)
     ob.visible_camera = camera
     return ob
 

@@ -754,6 +754,22 @@ def area_light(name, location, target, size, power, color=(1, 1, 1), shape="DISK
     return ob
 
 
+def spot_light(name, location, target, power, color=(1, 1, 1), cone=30.0, blend=0.5, radius=0.0, collection=None,
+               specular=1.0, glossy=True):
+    """A spot lamp of `power` watts at `location` aimed at `target`, lighting what lies inside its cone (`cone`
+    degrees across, its edge faded over the share `blend` of it); radius: the lamp's radius (the softness of its
+    shadows). Not linked to objects."""
+    L = bpy.data.lights.new(name, "SPOT")
+    L.energy, L.color = power, color
+    L.spot_size, L.spot_blend, L.shadow_soft_size = math.radians(cone), blend, radius
+    L.specular_factor = specular
+    ob = add_object(name, L, collection)
+    ob.location = location
+    aim(ob, target)
+    ob.visible_glossy = glossy
+    return ob
+
+
 def sun_light(name, direction_to_sun, strength, color=(1, 1, 1), angle_deg=3.0, collection=None, receivers=None):
     """A sun lamp shining from direction_to_sun. receivers: as area_light's, with the same warning."""
     L = bpy.data.lights.new(name, "SUN")

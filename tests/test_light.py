@@ -103,6 +103,25 @@ class ShadeLift(unittest.TestCase):
         self.assertAlmostEqual(lift.inputs["Scale"].default_value, 0.25, places=6)
         self.assertEqual(m.cycles.emission_sampling, "NONE")
 
+    def test_a_second_lift_adds_to_the_first(self):
+        m, N = kit.material("lift-test.twice")
+        p = N.principled(**{"Base Color": (0.5, 0.4, 0.3, 1.0)})
+        N.output(p)
+        light.shade_lift(m, 0.2)
+        light.shade_lift(m, 0.2)
+        both = p.inputs["Emission Color"].links[0].from_node
+        own, lift = (both.inputs[i].links[0].from_node for i in (0, 1))
+        total = (np.array(own.inputs[0].default_value) * own.inputs["Scale"].default_value
+                 + np.array(lift.inputs[0].default_value) * lift.inputs["Scale"].default_value)
+        np.testing.assert_allclose(total * p.inputs["Emission Strength"].default_value, np.array([0.5, 0.4, 0.3]) * 0.4,
+                                   atol=1e-6)
+
+    def test_refuses_an_amount_not_above_zero(self):
+        twig = bpy.data.materials["lift-test tree.twig"]
+        for amount in (0.0, -0.2):
+            with self.assertRaises(ValueError):
+                light.shade_lift(twig, amount)
+
     def test_refuses_a_material_with_no_principled_bsdf(self):
         flat, N = kit.material("lift-test.emission")
         N.output(N.new("ShaderNodeEmission").outputs[0])
@@ -118,8 +137,8 @@ class Lamps(unittest.TestCase):
 
     def test_power_for_what_arrives(self):
         dd = 50.0 ** 2
-        cases = ((light.lamp("lamp-test.sun", self.AT, self.TO, 4.0, sun=2.0), 2.0 * math.pi * dd),
-                 (light.lamp("lamp-test.studio", self.AT, self.TO, 4.0, studio=0.3), light.STUDIO * dd * 0.3),
+        cases = ((light.lamp("lamp-test.sun", self.AT, self.TO, size=4.0, sun=2.0), 2.0 * math.pi * dd),
+                 (light.lamp("lamp-test.studio", self.AT, self.TO, size=4.0, studio=0.3), light.STUDIO * dd * 0.3),
                  (light.spot("lamp-test.spot.sun", self.AT, self.TO, sun=2.0), 4.0 * math.pi * dd * 2.0),
                  (light.spot("lamp-test.spot.studio", self.AT, self.TO, studio=0.3), 4.0 * light.STUDIO * dd * 0.3))
         bpy.context.view_layer.update()
@@ -134,17 +153,36 @@ class Lamps(unittest.TestCase):
                 np.testing.assert_allclose(axis, kit.unit(np.subtract(self.TO, self.AT)), atol=1e-6)
 
     def test_narrow_spread_keeps_what_arrives(self):
-        wide = light.lamp("lamp-test.wide", self.AT, self.TO, 4.0, studio=0.3)
-        narrow = light.lamp("lamp-test.narrow", self.AT, self.TO, 4.0, studio=0.3, spread=27.0)
+        wide = light.lamp("lamp-test.wide", self.AT, self.TO, size=4.0, studio=0.3)
+        narrow = light.lamp("lamp-test.narrow", self.AT, self.TO, size=4.0, studio=0.3, spread=27.0)
         h = math.radians(27.0) / 2.0
         self.assertAlmostEqual(wide.data.energy / narrow.data.energy, math.tan(h) / (math.tan(h) - h), places=3)
 
     def test_one_unit_only(self):
         for kw in (dict(), dict(sun=1.0, studio=1.0)):
             with self.assertRaises(ValueError):
-                light.lamp("lamp-test.bad", self.AT, self.TO, 4.0, **kw)
+                light.lamp("lamp-test.bad", self.AT, self.TO, size=4.0, **kw)
             with self.assertRaises(ValueError):
                 light.spot("lamp-test.bad", self.AT, self.TO, **kw)
+
+
+    def test_refuses_what_it_cannot_make(self):
+        for kw in (dict(sun=0.0), dict(studio=-1.0), dict(sun=1.0, spread=0.0), dict(sun=1.0, spread=190.0)):
+            with self.subTest(**kw), self.assertRaises(ValueError):
+                light.lamp("lamp-test.bad", self.AT, self.TO, size=4.0, **kw)
+        for kw in (dict(sun=0.0), dict(sun=1.0, cone=0.0), dict(sun=1.0, cone=200.0), dict(sun=1.0, blend=1.5),
+                   dict(sun=1.0, soft=-1.0)):
+            with self.subTest(**kw), self.assertRaises(ValueError):
+                light.spot("lamp-test.bad", self.AT, self.TO, **kw)
+        with self.assertRaises(ValueError):
+            light.lamp("lamp-test.bad", self.AT, self.AT, size=4.0, sun=1.0)
+
+    def test_lamp_and_spot_take_the_same_arguments(self):
+        import inspect
+        lamp, spot = (list(inspect.signature(f).parameters.values()) for f in (light.lamp, light.spot))
+        self.assertEqual([p.name for p in lamp[:4]], ["name", "at", "to", "color"])
+        self.assertEqual([p.name for p in spot[:4]], ["name", "at", "to", "color"])
+        self.assertTrue(all(p.kind is p.KEYWORD_ONLY for p in lamp[4:] + spot[4:]))
 
 
 class OnAxis(unittest.TestCase):
@@ -179,9 +217,9 @@ class OnAxis(unittest.TestCase):
         world = self.lit(lambda: None)
         sun = self.lit(lambda: kit.sun_light("sun", (0.0, 0.0, 1.0), 1.5, angle_deg=0.0)) - world
         self.assertAlmostEqual(sun, 1.5 / math.pi, places=3)                  # a white plane, square to the sun
-        for name, make in (("lamp", lambda: light.lamp("lamp", at, to, 1.0, sun=1.5)),
-                           ("lamp, studio", lambda: light.lamp("lamp", at, to, 1.0, studio=1.5 * math.pi / light.STUDIO)),
-                           ("lamp, 80 degrees", lambda: light.lamp("lamp", at, to, 1.0, sun=1.5, spread=80.0)),
+        for name, make in (("lamp", lambda: light.lamp("lamp", at, to, size=1.0, sun=1.5)),
+                           ("lamp, studio", lambda: light.lamp("lamp", at, to, size=1.0, studio=1.5 * math.pi / light.STUDIO)),
+                           ("lamp, 80 degrees", lambda: light.lamp("lamp", at, to, size=1.0, sun=1.5, spread=80.0)),
                            ("spot", lambda: light.spot("spot", at, to, sun=1.5, cone=60.0, blend=0.0)),
                            ("spot, studio", lambda: light.spot("spot", at, to, studio=1.5 * math.pi / light.STUDIO,
                                                                cone=60.0, blend=0.0))):
