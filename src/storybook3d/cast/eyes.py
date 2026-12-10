@@ -11,7 +11,8 @@ and across fresh processes linked lamps gave two different pictures from one bui
 The big glint sits where a mirror highlight of the light would: on each cornea, where its surface faces halfway
 between the camera and the light. When that is more than `most` degrees off the line to the camera (a light behind
 or beside the face), it is drawn in to `most` degrees, so the glint stays on the eye's face. The small glint sits on
-the other side of the line to the camera, `small` times as wide. Glints cast no shadow and are an emission that
+the other side of the line to the camera, `small_in` times as far from it as the big one (0.8), and `small` times as
+wide (0.42). Glints cast no shadow and are an emission that
 Cycles does not sample as a lamp, so they cost nothing in noise or memory.
 
 A cornea is a sphere about its object's origin (the bee's and the child's both are): its surface faces the
@@ -41,7 +42,7 @@ def material(strength=3.0, color=WHITE):
     return m
 
 
-def spot(cornea, toward, size, material, name, lift=0.02):
+def spot(cornea, toward, size, mat, name, lift=0.02):
     """One painted catchlight on `cornea` where its surface faces `toward` (a direction in the cornea's own space):
     an oval `size` across and `lift` clear of the surface, in the cornea's units, lying along the surface. Returns
     the object, a child of the cornea."""
@@ -54,14 +55,15 @@ def spot(cornea, toward, size, material, name, lift=0.02):
     n = np.linalg.svd(near - near.mean(0))[2][2] if len(near) >= 6 else unit(at)     # the surface's normal there
     n = n if n @ d > 0 else -n
     oval = kit.uv_sphere((0.5 * size, 0.4 * size, 0.02 * size), 24, 10)
-    ob = oval.to_object(name, None, cornea, material, matrix=kit.frame(at + n * lift, kit.basis_from(n, (1.0, 0.0, 0.0))))
+    ob = oval.to_object(name, None, cornea, mat, matrix=kit.frame(at + n * lift, kit.basis_from(n, (1.0, 0.0, 0.0))))
     ob.visible_shadow = False
     return ob
 
 
 def directions(eye, camera, light, most=45.0, small_in=0.8):
-    """The world directions, from an eye's centre, of its big and small glints: (big, small). eye and camera are
-    world points, light a world direction toward the light. See the module docstring."""
+    """The world directions, from an eye's centre, of its big and small glints: (big, small), as glints() places
+    them with the same `most` and `small_in`. eye and camera are world points, light a world direction toward the
+    light. See the module docstring."""
     v = unit(np.asarray(camera, np.float64) - np.asarray(eye, np.float64))
     h = unit(v + unit(np.asarray(light, np.float64)))
     side = h - (h @ v) * v
@@ -75,11 +77,12 @@ def directions(eye, camera, light, most=45.0, small_in=0.8):
     return big, math.cos(lo) * v - math.sin(lo) * side
 
 
-def glints(corneas, camera, light, size, small=0.42, lift=0.02, strength=3.0, most=45.0):
+def glints(corneas, camera, light, size, small=0.42, lift=0.02, strength=3.0, most=45.0, small_in=0.8):
     """A big and a small painted catchlight on each cornea (see the module docstring). corneas: cornea objects
     (bee.eye_objects or child.eye_objects); camera: the world point the eyes are seen from (the camera, or the lens
     they are seen through); light: a world direction toward the key light; size: the big glint's width in the
-    cornea's units (about 0.17 for a bee, 3.7 for Rafi); lift: its height above the surface, in the same units.
+    cornea's units (about 0.17 for a bee, 3.7 for Rafi); lift: its height above the surface, in the same units;
+    most and small_in: as directions() takes them.
     Returns the glint objects, two per cornea, named '<cornea>.glint' and '<cornea>.glint.small'."""
     bpy.context.view_layer.update()                                     # the corneas' world frames, current
     mat = material(strength)
@@ -87,7 +90,7 @@ def glints(corneas, camera, light, size, small=0.42, lift=0.02, strength=3.0, mo
     for ob in corneas:
         M = np.array(ob.matrix_world)
         R = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)
-        big, lo = directions(M[:3, 3], camera, light, most)
+        big, lo = directions(M[:3, 3], camera, light, most, small_in)
         made.append(spot(ob, big @ R, size, mat, f"{ob.name}.glint", lift))
         made.append(spot(ob, lo @ R, small * size, mat, f"{ob.name}.glint.small", lift))
     return made
