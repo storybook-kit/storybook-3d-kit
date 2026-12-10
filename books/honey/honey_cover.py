@@ -31,7 +31,8 @@ What is not as the kit builds it, or not as a camera would see it:
   the veins     Clover's wing veins are drawn again thinner, in a warm brown that is half let through, the edge
                 vein a little stronger (_fine_veins): the kit's are near-black tubes up to 5 px across here.
   the glass     Rafi's glass is `glass_scale` times the kit's, with a longer handle, so that its red reads from 4 m.
-  the trunk     stands in its crown's shade; its bark is lifted a little (_lift) so it reads from across the garden.
+  the trunk     stands in its crown's shade; its bark is lifted a little (light.shade_lift) so it reads from across
+                the garden.
 No lamp is linked to objects: the two small lamps each bee carries are so close to her that they reach nothing else.
 
 Every number below can be overridden for a test with --set name=value; pixel positions are on the 3200 x 1600
@@ -45,8 +46,8 @@ import bpy
 import numpy as np
 
 from storybook3d import core as kit
-from storybook3d import light
-from storybook3d.cast import bee, child, props
+from storybook3d import frame, light
+from storybook3d.cast import bee, child, eyes, props
 from storybook3d.core import Geo, apply, smoothstep, unit
 from storybook3d.sets import flora, garden
 
@@ -57,7 +58,9 @@ WORDS = "top"
 SPREAD = True
 UP = np.array([0.0, 0.0, 1.0])
 _key = {}
-STATS = {}     # what the last build placed (pixels, sizes, distances): for layout checks without a render
+# what the last build placed (pixels, sizes, distances), as plain numbers and tuples: for layout checks without a
+# render. build() clears both.
+STATS = {}
 
 # near lavender stems, each placed by its flower head: pixel of the head's centre, distance from the camera, turn
 # (degrees). A head is 13 units long and its ears stand as long again above it: the nearer a stem, the lower its head
@@ -66,46 +69,6 @@ NEAR_LAVENDER = ((150.0, 850.0, 210.0, 0.0), (430.0, 915.0, 230.0, 70.0), (45.0,
                  (290.0, 770.0, 270.0, 30.0), (565.0, 845.0, 300.0, 100.0), (105.0, 715.0, 330.0, 200.0),
                  (455.0, 725.0, 360.0, 250.0), (625.0, 770.0, 400.0, 310.0), (240.0, 680.0, 440.0, 20.0),
                  (695.0, 975.0, 300.0, 250.0), (985.0, 1010.0, 460.0, 80.0))
-
-
-# ------------------------------------------------------------------------------------------------- the staging
-
-
-class Stage:
-    """The camera as plain numbers: level, looking along +Y, the horizon on a chosen row of the canvas (a lens
-    shift, so uprights stay upright). Pixels are canvas pixels (y down); depth is distance along +Y from the eye."""
-
-    def __init__(self, eye, fov, horizon):
-        self.eye = np.asarray(eye, np.float64)
-        self.fov, self.horizon = float(fov), float(horizon)
-        self.W, self.H = SIZE
-        self.k = (self.W / 2) / math.tan(math.radians(fov) / 2)                     # pixels per unit at depth 1
-
-    @property
-    def lens(self):
-        return 18.0 / math.tan(math.radians(self.fov) / 2)
-
-    @property
-    def shift_y(self):
-        return (self.horizon - self.H / 2) / self.W
-
-    def at(self, px, py, depth):
-        """The world point `depth` units ahead that lands on pixel (px, py)."""
-        return self.eye + np.array([(px - self.W / 2) * depth / self.k, depth, (self.horizon - py) * depth / self.k])
-
-    def pixel(self, p):
-        """Canvas pixel (x, y) and depth of a world point."""
-        d = np.asarray(p, np.float64) - self.eye
-        return np.array([self.W / 2 + self.k * d[0] / d[1], self.horizon - self.k * d[2] / d[1]]), float(d[1])
-
-    def pixels(self, pts):
-        """Canvas pixels (N, 2) and depths (N) of world points."""
-        d = np.asarray(pts, np.float64).reshape(-1, 3) - self.eye
-        return np.stack([self.W / 2 + self.k * d[:, 0] / d[:, 1], self.horizon - self.k * d[:, 2] / d[:, 1]], 1), d[:, 1]
-
-    def on_ground(self, px, depth):
-        """The ground point `depth` units ahead in pixel column px."""
-        return np.array([self.eye[0] + (px - self.W / 2) * depth / self.k, self.eye[1] + depth, 0.0])
 
 
 # ------------------------------------------------------------------------------------------------- small helpers
@@ -139,6 +102,11 @@ def _census(g):
         print("census:", line, flush=True)
 
 
+def _px(a):
+    """Canvas pixels rounded to whole ones, as a tuple (for STATS)."""
+    return tuple(float(v) for v in np.round(a))
+
+
 def _proxy(name, points):
     """A handful of points as an object the layout check can measure and the render leaves out (a head, a hand)."""
     ob = Geo(np.asarray(points, np.float64)).to_object(name)
@@ -146,76 +114,18 @@ def _proxy(name, points):
     return ob
 
 
-def _mat_glint(strength):
-    """The glints' white, which shows whatever the light (made once)."""
-    m = bpy.data.materials.get("cover.glint")
-    if m is None:
-        m, N = kit.material("cover.glint")
-        white = N.new("ShaderNodeEmission", inputs={"Color": (1.0, 0.98, 0.94, 1.0), "Strength": strength})
-        N.output(white.outputs[0])
-        m.cycles.emission_sampling = "NONE"                                         # paint, not a lamp
-    return m
-
-
-def _glint(cornea, toward, size, material, name, lift=0.02):
-    """A painted catchlight lying on a cornea where its surface faces `toward` (a direction in the cornea's own
-    space), `size` across and `lift` clear of the surface, in the cornea's units. Returns the object, a child of the
-    cornea."""
-    co = np.empty(len(cornea.data.vertices) * 3)
-    cornea.data.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    d = unit(toward)
-    at = co[np.argmax(unit(co) @ d)]
-    near = co[np.linalg.norm(co - at, axis=1) < 1.2 * size]
-    n = np.linalg.svd(near - near.mean(0))[2][2] if len(near) >= 6 else unit(at)      # the surface's normal there
-    n = n if n @ d > 0 else -n
-    spot = kit.uv_sphere((0.5 * size, 0.4 * size, 0.02 * size), 24, 10)
-    ob = spot.to_object(name, None, cornea, material,
-                        matrix=kit.frame(at + n * lift, kit.basis_from(n, (1.0, 0.0, 0.0))))
-    ob.visible_shadow = False
-    return ob
-
-
 def _glints(corneas, aim, size, lift, material):
-    """The white glint in each eye, painted on: one high and toward the sun, a small one low on the other side, the
-    same in both eyes. aim(out) gives the two directions (world) for an eye whose outward axis is `out`."""
+    """The white glint in each eye, painted on (eyes.spot): one high and toward the sun, a small one low on the other
+    side, the same in both eyes. aim(out) gives the two directions (world) for an eye whose outward axis is `out`.
+    The cover aims them itself: eyes.glints, from the sun and the lens, would put them 5 to 36 degrees elsewhere."""
     made = []
     for ob in corneas:
         Rc = np.array(ob.matrix_world)[:3, :3]
         Rc = Rc / np.linalg.norm(Rc, axis=0)
         hi, lo = aim(Rc[:, 2])
-        made.append(_glint(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
-        made.append(_glint(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
+        made.append(eyes.spot(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
+        made.append(eyes.spot(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
     return made
-
-
-def _lamp(name, target, toward, size, strength, color=(1.0, 0.95, 0.88), spread=180.0, glossy=True):
-    """A small lamp close to a bee: `toward` is the vector from the point it lights to the lamp, strength the light
-    arriving there in the sun lamp's units. So near, and so small, that it reaches nothing else in the garden (the
-    light falls off with the square of the distance), which is why no lamp here is linked to objects."""
-    at = np.asarray(target, np.float64) + np.asarray(toward, np.float64)
-    dist = float(np.linalg.norm(toward))
-    lamp = kit.area_light(name, tuple(at), tuple(target), size, strength * math.pi * dist ** 2, color, spread=spread,
-                          glossy=glossy, specular=1.0 if glossy else 0.0)
-    lamp.visible_camera = False
-    return lamp
-
-
-def _lift(materials, amount):
-    """An even lift for something that stands in shade and must still read (the trunk under its own crown): each
-    material glows a little in its own colour, as a broad bounce would light it. Paint, not a lamp: Cycles never
-    samples it as a light. (Nothing in this picture uses light linking, which gave one of two pictures from process
-    to process.)"""
-    for m in materials:
-        for n in m.node_tree.nodes:
-            if n.type == "BSDF_PRINCIPLED":
-                base = n.inputs["Base Color"]
-                if base.is_linked:
-                    m.node_tree.links.new(base.links[0].from_socket, n.inputs["Emission Color"])
-                else:
-                    n.inputs["Emission Color"].default_value = tuple(base.default_value)
-                n.inputs["Emission Strength"].default_value = amount
-        m.cycles.emission_sampling = "NONE"
 
 
 def _loop_points(root):
@@ -264,16 +174,20 @@ def _packed(root, coll, grains, seed):
 
 def _bee_light(g, key, root, sun, rim=1.0, fill=1.0):
     """The light a bee carries with her: a warm rim from behind on the side away from the sun, and the lawn's soft
-    light from below in front. Returns the point lit (between her eyes)."""
-    eyes = bee.eye_objects(root)
-    c = np.mean([np.array(o.matrix_world.translation) for o in eyes], 0)
+    light from below in front, each a small disc lamp the camera does not see, its strength in the sun lamp's units
+    where it arrives (light.lamp). They are so near her, and so small, that they reach nothing else in the garden
+    (the light falls off with the square of the distance), which is why neither is linked to objects. Returns the
+    point lit (between her eyes)."""
+    corneas = bee.eye_objects(root)
+    c = np.mean([np.array(o.matrix_world.translation) for o in corneas], 0)
     s = float(np.linalg.norm(np.array(root.matrix_world)[:3, 0]))                   # her size: lamps keep their angles
     side = -1.0 if sun[0] > 0 else 1.0                                              # the side of the picture the sun is not on
     if rim > 0:
-        _lamp(f"{key}.rim", c, np.array([side * 7.0, 9.0, 6.0]) * s, 4.0 * s, g(f"{key}_rim", 2.2) * rim, (1.0, 0.93, 0.80))
+        light.lamp(f"{key}.rim", c + np.array([side * 7.0, 9.0, 6.0]) * s, c, (1.0, 0.93, 0.80), size=4.0 * s,
+                   sun=g(f"{key}_rim", 2.2) * rim)
     if fill > 0:
-        _lamp(f"{key}.fill", c, np.array([side * 3.0, -8.0, -5.0]) * s, 9.0 * s, g(f"{key}_fill", 0.8) * fill,
-              (0.96, 1.0, 0.90), glossy=False)
+        light.lamp(f"{key}.fill", c + np.array([side * 3.0, -8.0, -5.0]) * s, c, (0.96, 1.0, 0.90), size=9.0 * s,
+                   sun=g(f"{key}_fill", 0.8) * fill, glossy=False, specular=0.0)
     return c
 
 
@@ -455,7 +369,7 @@ def _lavender(g, st, coll, L, seed=3):
     oblong, each no taller than the band allows at its distance, with pot marigolds along the lawn's side and
     borage at the back. Returns the near stems' roots."""
     eye = st.eye
-    stems = [_lavender_stem(coll, f"near.lavender.{i}", st.at(px, py, depth), yaw, np.random.default_rng([seed, 31, i]))
+    stems = [_lavender_stem(coll, f"near.lavender.{i}", st.point(px, py, depth), yaw, np.random.default_rng([seed, 31, i]))
              for i, (px, py, depth, yaw) in enumerate(NEAR_LAVENDER)]
     # the bushes: how tall one may stand at a distance, from the row the band ends on
     band = SIZE[1] * 0.30 + g("band_clear", 70.0)
@@ -492,11 +406,13 @@ def _lavender(g, st, coll, L, seed=3):
 
 
 def build(params):
+    _key.clear()
+    STATS.clear()
     g = params.get
     coll = bpy.context.scene.collection
     W, H = SIZE
     only = str(g("only", ""))                                                       # test aid: clover, marigold, rafi, garden
-    st = Stage((0.0, 0.0, g("cam_z", 62.0)), g("fov", 62.0), g("horizon", 1090.0))
+    st = frame.Level((0.0, 0.0, g("cam_z", 62.0)), SIZE, fov=g("fov", 62.0), horizon=g("horizon", 1090.0))
     eye = st.eye
     fwd, rt = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
 
@@ -509,16 +425,15 @@ def build(params):
     sun = rig.to_sun
     kit.cycles_quality(diffuse=3, glossy=4, transmission=8, transparent=24, clamp_indirect=5.0)
     bpy.context.scene.cycles.debug_use_compact_bvh = bool(g("compact", 1))          # about 100 MB less at full size
-    cam = kit.camera("camera", tuple(eye), tuple(eye + fwd * 100.0), lens=st.lens, clip=(0.5, 200000.0))
-    cam.data.shift_y = st.shift_y
-    glint = _mat_glint(g("glint", 3.0))
+    cam = st.camera(clip=(0.5, 200000.0))
+    glint = eyes.material(g("glint", 3.0))
 
     # ---- Clover: flying out of the picture toward the reader and the book's opening edge, her face to the camera
     focus = g("focus", 0.0)
     if only in ("", "clover"):
         ppu = g("clover_ppu", 148.0)
-        d_c = st.k / ppu
-        at = st.at(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)
+        d_c = st.depth(ppu)
+        at = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)
         pose = dict(yaw=g("yaw", 30.0), pitch=g("pitch", 10.0), roll=g("roll", 5.0),
                     head_turn=g("head_turn", -32.0), head_nod=g("head_nod", -2.0), head_tilt=g("head_tilt", 6.0),
                     wing_raise=g("wing_raise", 58.0), wing_sweep=g("wing_sweep", 16.0), wing_twist=g("wing_twist", -48.0),
@@ -550,22 +465,22 @@ def build(params):
         _packed(clover, coll, g("grains", 340), 1)
         _fine_veins(clover, coll, g("vein_thin", 0.7), g("vein_alpha", 0.4), g("vein_edge_alpha", 0.55), "#7a4a20")
         bpy.context.view_layer.update()
-        eyes = bee.eye_objects(clover)
+        c_eyes = bee.eye_objects(clover)
         face_at = _bee_light(g, "clover", clover, sun)
         focus = focus or float(face_at[1] - eye[1]) + g("focus_bias", 0.25)
-        _glints(eyes, lambda out: (0.9 * out - 0.6 * fwd + 0.7 * UP - 0.35 * rt, 0.9 * out - 0.6 * fwd - 0.55 * UP + 0.3 * rt),
+        _glints(c_eyes, lambda out: (0.9 * out - 0.6 * fwd + 0.7 * UP - 0.35 * rt, 0.9 * out - 0.6 * fwd - 0.55 * UP + 0.3 * rt),
                 g("glint_size", 0.18), 0.02, glint)
-        _key.update({"Clover": clover, "Clover's face": eyes, "the pollen pellets": bpy.data.objects["Clover.pellets"],
+        _key.update({"Clover": clover, "Clover's face": c_eyes, "the pollen pellets": bpy.data.objects["Clover.pellets"],
                      "the curl": _proxy("key.curl", loop)})
-        STATS["clover"] = dict(depth=round(d_c, 2), face=st.pixel(face_at)[0].round().tolist(),
-                               curl=st.pixels(loop)[0].mean(0).round().tolist(),
-                               curl_px=np.ptp(st.pixels(loop)[0], axis=0).round().tolist())
+        curl = st.pixel(loop)[0]
+        STATS.update({"clover depth": round(d_c, 2), "clover face": _px(st.pixel(face_at)[0]),
+                      "clover curl": _px(curl.mean(0)), "clover curl size": _px(np.ptp(curl, axis=0))})
     _mem(g, "Clover")
 
     # ---- Auntie Marigold: hovering among the lavender on the back, turned to watch Clover go
     if only in ("", "marigold"):
         d_m = g("marigold_depth", 56.0)
-        at_true = st.at(g("marigold_x", 850.0), g("marigold_y", 830.0), d_m)
+        at_true = st.point(g("marigold_x", 850.0), g("marigold_y", 830.0), d_m)
         # the same Marigold on the same line of sight, nearer and smaller in proportion: her picture is unchanged
         # (a figure scaled about the camera looks the same) and only her sharpness is: pull=0 is her true place
         s_m = 1.0 - g("marigold_pull", 0.9) * (1.0 - (focus or d_m) / d_m)
@@ -584,8 +499,8 @@ def build(params):
         _glints(m_eyes, lambda out: (0.9 * out - 0.6 * fwd + 0.7 * UP - 0.35 * rt, 0.9 * out - 0.6 * fwd - 0.55 * UP + 0.3 * rt),
                 g("glint_size", 0.18), 0.02, glint)                                 # in her own units: they shrink with her
         _key.update({"Marigold": marigold, "Marigold's face": m_eyes})
-        STATS["marigold"] = dict(depth=d_m, scale=round(s_m, 3), face=st.pixel(m_face)[0].round().tolist(),
-                                 ppu=round(st.k / d_m, 1))
+        STATS.update({"marigold depth": d_m, "marigold scale": round(s_m, 3), "marigold face": _px(st.pixel(m_face)[0]),
+                      "marigold ppu": round(st.ppu(d_m), 1)})
         if only == "marigold":
             focus = float(m_face[1] - eye[1])
     _mem(g, "Marigold")
@@ -600,7 +515,7 @@ def build(params):
         rpose = child.named_pose("eye_lens", side=side, glass_reach=reach, handle_radius=handle_r)
         rface = dict(eye_open=1.0, lower_lid=0.2, brow_raise=0.45, brow_inner=0.3, smile=0.5, mouth_open=0.1, pupil=0.48)
         r_at = st.on_ground(g("rafi_x", 1300.0), g("rafi_depth", 2150.0))
-        watch = st.at(g("clover_x", 2450.0), g("clover_y", 1004.0), st.k / g("clover_ppu", 148.0))
+        watch = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), st.depth(g("clover_ppu", 148.0)))
         rafi = child.make_child(coll, "summer", rpose, rface, lod=g("rafi_lod", 0), location=tuple(r_at),
                                 rotation=g("rafi_turn", -12.0), name="Rafi", look_at=tuple(watch), lens_to=tuple(eye))
         glass = props.magnifying_glass(coll, lens_radius=lens_r, focal_length=100.0 * sc, handle_length=handle_l,
@@ -614,8 +529,8 @@ def build(params):
                      "Rafi's hand on his knee": _proxy("key.rafi.hand.L", apply(Mr, apply(rg.F["hand_L"], HAND_BOX))),
                      "Rafi's glass": glass})
         top = apply(Mr, apply(rg.F["head"], [0.0, 8.0, 100.0]))
-        STATS["rafi"] = dict(head_top=st.pixel(top)[0].round().tolist(), feet=st.pixel(r_at)[0].round().tolist(),
-                             lens=st.pixel(np.array(props.lens_object(glass).matrix_world.translation))[0].round().tolist())
+        STATS.update({"rafi head top": _px(st.pixel(top)[0]), "rafi feet": _px(st.pixel(r_at)[0]),
+                      "rafi lens": _px(st.pixel(np.array(props.lens_object(glass).matrix_world.translation))[0])})
         if only == "rafi":
             focus = float(r_at[1] - eye[1])
     _mem(g, "Rafi")
@@ -649,7 +564,7 @@ def build(params):
                                           petal_fall=0.0, canopy=g("canopy", 1.0), openness=g("openness", 0.72)))
         if gd.tree is not None:
             # the trunk and limbs sit in the crown's shade: lift them a little so they read from here
-            _lift([bpy.data.materials[f"{gd.tree.name}.bark"]], g("tree_lift", 0.3))
+            light.shade_lift(bpy.data.materials[f"{gd.tree.name}.bark"], g("tree_lift", 0.3))
             _key["the trunk"] = gd.tree.trunk
         if "bed" not in without:
             _lavender(g, st, coll, layout)
@@ -661,7 +576,7 @@ def build(params):
     # ---- the lens: sharp on Clover's face, and open just far enough that the far garden is `blur` pixels soft
     focus = focus or 18.0
     kit.depth_of_field(cam, focus, g("blur", 12.0) * focus / (2.0 * st.k))
-    STATS["focus"] = round(focus, 2)
+    STATS["focus"] = round(float(focus), 2)
     print("stage:", STATS, flush=True)
     _mem(g, "the build")
     _census(g)

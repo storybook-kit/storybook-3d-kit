@@ -34,6 +34,7 @@ import bpy
 import numpy as np
 
 from storybook3d import core as kit
+from storybook3d import frame, light
 from storybook3d.cast import bee, swarm
 from storybook3d.sets import hive
 
@@ -43,54 +44,13 @@ ADAPTIVE_THRESHOLD = 0.02
 WORDS = "top"
 SPREAD = True
 _key = {}
-STATS = {}     # what the last build placed (the camera, the comb faces, the crowd counts): for layout checks
-
-
-# ------------------------------------------------------------------------------------------------- the camera
-
-
-class View:
-    """The shot's camera as plain numbers: level, looking along +Y, with its vanishing point on a chosen pixel of the
-    canvas (`centre`, `horizon`: a lens shift, so uprights stay upright and every plane that faces the camera is
-    drawn without distortion). Pixels are canvas pixels (y down); depth is distance along +Y from the eye."""
-
-    def __init__(self, eye, lens=50.0, horizon=572.0, size=SIZE, sensor=36.0, centre=None):
-        self.eye = np.asarray(eye, np.float64)
-        self.lens, self.sensor, self.horizon = lens, sensor, horizon
-        self.W, self.H = size
-        self.cx = self.W / 2 if centre is None else centre
-        self.k = (self.W / 2) / (sensor / 2 / lens)        # pixels per unit at depth 1
-
-    def scale(self, depth):
-        """Pixels per unit at a depth."""
-        return self.k / depth
-
-    def depth(self, pixels_per_unit):
-        return self.k / pixels_per_unit
-
-    def pixel(self, points):
-        """Canvas pixels (N, 2) and depths (N) of world points."""
-        p = np.asarray(points, np.float64).reshape(-1, 3) - self.eye
-        z = p[:, 1]
-        return np.stack([self.cx + p[:, 0] / z * self.k, self.horizon - p[:, 2] / z * self.k], -1), z
-
-    def column(self, px, depth):
-        """The world x that lands on a canvas column at a depth."""
-        return self.eye[0] + (px - self.cx) / self.k * depth
-
-    def row(self, py, depth):
-        """The world z that lands on a canvas row at a depth."""
-        return self.eye[2] + (self.horizon - py) / self.k * depth
-
-    def point(self, px, py, depth):
-        """The world point at `depth` that lands on pixel (px, py)."""
-        return np.array([self.column(px, depth), self.eye[1] + depth, self.row(py, depth)])
-
-    def camera(self, name="camera"):
-        cam = kit.camera(name, tuple(self.eye), tuple(self.eye + [0.0, 100.0, 0.0]), lens=self.lens, sensor=self.sensor,
-                         clip=(1.0, 5000.0))
-        cam.data.shift_x, cam.data.shift_y = (self.W / 2 - self.cx) / self.W, (self.horizon - self.H / 2) / self.W
-        return cam
+# what the last build placed (the camera, the crowd counts, where the Queen and Clover stand), as plain numbers and
+# tuples: for layout checks without a render. build() clears both.
+STATS = {}
+# This page's spot levels were set by eye when a spot was taken to give on its axis what a disc lamp of a pi-th of
+# its power gives. It gives what one of a quarter gives (light.spot), so each spot asks for pi / 4 of its level and
+# the picture stays as it was set.
+SPOT = math.pi / 4
 
 
 # ------------------------------------------------------------------------------------------------- comb faces
@@ -557,40 +517,6 @@ def without(objects, ending):
     return rest
 
 
-def lamp(name, at, to, size, level, colour, spread=180.0, glossy=True):
-    """A soft disc lamp at `at` aimed at `to` whose level (a fraction of a bright studio key, as in hive.LIGHT) is
-    what arrives on its own axis whatever its spread: Cycles keeps a lamp's total power when the spread narrows, so
-    a 27 degree lamp is 53 times brighter on its axis than a 180 degree one of the same power."""
-    d = np.asarray(at, np.float64) - np.asarray(to, np.float64)
-    h = math.radians(spread) / 2.0
-    gain = 1.0 if spread > 179.0 else math.tan(h) / (math.tan(h) - h)
-    return kit.area_light(name, tuple(at), tuple(to), size, hive.STUDIO * float(d @ d) * level / gain, colour,
-                          spread=spread, glossy=glossy)
-
-
-def spot(name, at, to, level, colour, cone=30.0, soft=4.0, blend=0.5, glossy=True, collection=None):
-    """A spot lamp at `at` aimed at `to` that lights only what is inside its cone (`cone` degrees across, its edge
-    faded over the share `blend`): this page lights each of its actors apart by where its lamps stand and how wide
-    they open, not by light linking, which does not render the same in every process. soft: the lamp's radius in
-    units (the softness of its shadows). level: what arrives on its axis at `to`, as in lamp().
-
-    Cycles masks every ray from the lamp's sphere by its own angle to the axis, so the radius blurs the cone: at
-    the distance D only what is within D tan(cone / 2) - soft of the axis gets the whole lamp, and the light ends
-    at D tan(cone / 2) + soft. A lamp whose radius is as large as its cone's reach lights its target with a
-    fraction of `level` and spills far outside the cone."""
-    d = np.asarray(at, np.float64) - np.asarray(to, np.float64)
-    light = bpy.data.lights.new(name, "SPOT")
-    # a point lamp of P watts gives on its axis what a disc lamp of P / pi watts gives
-    light.energy = math.pi * hive.STUDIO * float(d @ d) * level
-    light.color = colour
-    light.spot_size, light.spot_blend, light.shadow_soft_size = math.radians(cone), blend, soft
-    ob = kit.add_object(name, light, collection)
-    ob.location = tuple(float(v) for v in at)
-    kit.aim(ob, tuple(float(v) for v in to))
-    ob.visible_glossy = glossy
-    return ob
-
-
 def shade_by(material, instancer=False, attribute="dark"):
     """Let a built material be darkened from the geometry: the share `attribute` (0 none .. 1 black; a point
     attribute of the mesh, or of the points that instance it) of its surface is replaced by black. A thing with no
@@ -770,10 +696,10 @@ def bark_sliver(collection, view, cut, top, left_px=86.0, right_px=338.0, bulge=
     outline against the sky; its right edge is where the cut-away begins, a jamb of bare wood that arches over to
     the left under the words band.
 
-    view: the shot's View; cut: the y of the hollow's cut plane; top: the height of the hollow's ceiling (the
-    camera's height). left_px, right_px: the canvas columns of its two edges; bulge: how far it stands out in front
-    of the cut, in units; hole_px: where the entrance is on the canvas; hole: its radius (a round porch goes
-    straight in from the bark); into: the direction of the tunnel that leaves the porch's far end (it comes out
+    view: the shot's camera (frame.Level); cut: the y of the hollow's cut plane; top: the height of the hollow's
+    ceiling (the camera's height). left_px, right_px: the canvas columns of its two edges; bulge: how far it stands
+    out in front of the cut, in units; hole_px: where the entrance is on the canvas; hole: its radius (a round porch
+    goes straight in from the bark); into: the direction of the tunnel that leaves the porch's far end (it comes out
     through the jamb, toward the right page); arch_px: the canvas rows where the jamb starts to arch and where it
     leaves the canvas;
     lean = (units below the ceiling where the trunk starts to widen, units it widens by); unit: the size of the
@@ -889,6 +815,8 @@ def dust_motes(entrance, length, count, seed, collection=None):
 
 
 def build(params):
+    _key.clear()
+    STATS.clear()
     g = params.get
     scene = bpy.context.scene.collection
     only = str(g("only", "all"))                                        # "court" or "bark": that part alone, for a quick look
@@ -917,7 +845,7 @@ def build(params):
     B = g("half_y", 1.25 * ys[2])                                    # deep enough to be wide still at the last sheet
     wall_x = -A * math.sqrt(1.0 - (CUT / B) ** 2)                    # the inner end of the cut wall, on the left
     eye = np.array([wall_x + (cx - g("wall_px", 300.0)) / (k / cut_depth), CUT - cut_depth, TOP])
-    view = View(eye, g("lens", 50.0), horizon, centre=cx)
+    view = frame.Level(eye, SIZE, lens=g("lens", 50.0), horizon=horizon, centre=cx)
     x_at = lambda px, y: view.column(px, y - eye[1])                 # world x that lands on a canvas column at y
     a_left, a_right = g("a_left_px", 575.0), g("a_right_px", 1370.0)
     faces = []
@@ -948,13 +876,13 @@ def build(params):
             scatter_less(m, g("far_sss", 0.0))
         bpy.context.view_layer.update()
         faces = [Face(sh, 60 + i, full=0.6) for i, sh in enumerate(hv.sheets)]
-    cam = view.camera()
+    cam = view.camera(clip=(1.0, 5000.0))
 
     # ---- the far left: the bark the cut-away leaves standing, with the round entrance in it and its guards
     entrance = None
     if only in ("all", "bark"):
         hole_px = (g("hole_px", 226.0), g("hole_py", 846.0))
-        unit = 6.94 / view.scale(cut_depth)                             # the bark keeps the size it was drawn at on the canvas
+        unit = 6.94 / view.ppu(cut_depth)                             # the bark keeps the size it was drawn at on the canvas
         bark, entrance, under = bark_sliver(scene, view, CUT, TOP, left_px=g("bark_left_px", 86.0),
                                             right_px=g("bark_right_px", 338.0), bulge=g("bark_bulge", 26.0) * unit,
                                             hole_px=hole_px, hole=g("hole", 6.8) * unit, lean=(45.0 * unit, 28.0 * unit),
@@ -1107,7 +1035,9 @@ def build(params):
         keep = [lambda x, z: clear(cf.flat(x, z))] if clear is not None else []
         _, n_near = crowd(scene, view, cf, variants, weights, 50, g("near_spacing", 4.2), "near", keep_out=keep,
                           thin={"capped_honey": 0.5, "egg": 0.5}, inset=g("near_inset", 4.0), fill=1.3)
-    STATS.update(far=n_far, near=n_near, view=view, faces=faces, court=cf, queen_at=q_at, clover_at=c_at)
+    rounded = lambda p: tuple(round(float(v), 2) for v in p)
+    STATS.update(far=n_far, near=n_near, eye=rounded(view.eye), lens=view.lens, horizon=view.horizon,
+                 centre=view.centre, queen_at=rounded(q_at), clover_at=rounded(c_at))
     print(f"honey_02: {n_far} house bees in view on the far sheets, {n_near} on the Queen's comb")
 
     # ---- focus: on the plane of the Queen's comb and Clover; the combs of the hollow soften behind it
@@ -1115,7 +1045,7 @@ def build(params):
         kit.depth_of_field(cam, float(q_depth), g("lens_radius", 0.12))
 
     # ---- no lamp on this page is linked to particular objects (light linking does not render the same in every
-    # process): each actor is lit apart by where its lamps stand and how wide they open (spot), and what must be
+    # process): each actor is lit apart by where its lamps stand and how wide they open (light.spot), and what must be
     # darker is darkened in its material.
 
     # ---- shadows on the combs of the hollow, painted: as a round lamp beside the camera, a little to its right
@@ -1155,9 +1085,9 @@ def build(params):
                     ambient=g("ambient", 0.045), haze=0.0, spill=g("spill", 1.0), bark=0.0, shaft=g("shaft", 0.6),
                     shaft_color=dawn)
     if faces:
-        lamp("hollow.front", view.point(g("front_px", 1050.0), g("front_py", 900.0), g("front_depth", 300.0)),
-             view.point(g("front_px", 1050.0), 1100.0, depths[0]), g("front_size", 80.0), g("front", 0.22),
-             (1.0, 0.80, 0.56), glossy=False)
+        light.lamp("hollow.front", view.point(g("front_px", 1050.0), g("front_py", 900.0), g("front_depth", 300.0)),
+                   view.point(g("front_px", 1050.0), 1100.0, depths[0]), (1.0, 0.80, 0.56), size=g("front_size", 80.0),
+                   studio=g("front", 0.22), glossy=False)
         for i, (px, py, level, colour) in enumerate(((1700.0, 950.0, g("far_one", 0.16), (1.0, 0.76, 0.48)),
                                                      (1750.0, 1430.0, g("far_two", 0.09), (1.0, 0.70, 0.40))), 1):
             aim = view.point(px, py, depths[i])
@@ -1165,7 +1095,7 @@ def build(params):
             # the second comb's lamp hangs a little under the middle of what it lights, so the strip of capped honey
             # under the ceiling gets two thirds of what the brood below it gets
             at[2] = aim[2] - 10.0 if i == 1 else min(aim[2] + 55.0, TOP - 12.0)
-            lamp(f"far.{i}", at, aim, 70.0, level, colour, glossy=False)
+            light.lamp(f"far.{i}", at, aim, colour, size=70.0, studio=level, glossy=False)
     if entrance is not None:
         # the kit's own haze is a volume; here the beam is drawn as a glowing sheet instead (dawn_beam), with motes
         # of dust in it. It runs from the entrance into the hollow and is gone before the first comb.
@@ -1177,13 +1107,14 @@ def build(params):
         # the trunk, and a little cool sky from in front. Their cones end at the edge of the cut-away, so that hardly
         # any of this light goes on into the open hollow.
         mouth = entrance["mouth"]
-        spot("bark.sun", mouth + np.array([-95.0, -60.0, 42.0]) * unit, mouth + np.array([0.0, 0.0, -8.0]) * unit,
-             g("bark_sun", 0.62), dawn, cone=22.0, soft=17.0 * unit, blend=0.8)
+        light.spot("bark.sun", mouth + np.array([-95.0, -60.0, 42.0]) * unit, mouth + np.array([0.0, 0.0, -8.0]) * unit,
+                   dawn, studio=SPOT * g("bark_sun", 0.62), cone=22.0, soft=17.0 * unit, blend=0.8)
         low = mouth + np.array([-3.0, 0.0, -62.0]) * unit
-        spot("bark.low", low + np.array([-90.0, -70.0, 20.0]) * unit, low, g("bark_low", 0.5), dawn, cone=24.0,
-             soft=17.0 * unit, blend=0.6)
-        spot("bark.sky", mouth + np.array([10.0, -120.0, -20.0]) * unit, mouth + np.array([0.0, 0.0, -30.0]) * unit,
-             g("bark_sky", 0.12), (0.80, 0.86, 1.0), cone=34.0, soft=40.0 * unit, blend=0.5, glossy=False)
+        light.spot("bark.low", low + np.array([-90.0, -70.0, 20.0]) * unit, low, dawn, studio=SPOT * g("bark_low", 0.5),
+                   cone=24.0, soft=17.0 * unit, blend=0.6)
+        light.spot("bark.sky", mouth + np.array([10.0, -120.0, -20.0]) * unit, mouth + np.array([0.0, 0.0, -30.0]) * unit,
+                   (0.80, 0.86, 1.0), studio=SPOT * g("bark_sky", 0.12), cone=34.0, soft=40.0 * unit, blend=0.5,
+                   glossy=False)
 
     # ---- the Queen's comb: a warm key from the upper left whose cone holds the comb and no more, a narrower pool
     # inside it on the court (the eye goes there), a lamp raking down the face from above that picks out every
@@ -1198,10 +1129,13 @@ def build(params):
                 ("court.fill", (42.0, -70.0, -34.0), g("court_fill", 0.06), (1.0, 0.60, 0.30), 34.0, 30.0, 0.5, False),
                 ("court.top", (8.0, -30.0, 72.0), g("court_top", 0.30), (1.0, 0.80, 0.54), 37.0, 12.0, 0.5, True),
                 ("court.back", (24.0, 66.0, 30.0), g("court_back", 0.26), (1.0, 0.62, 0.26), 36.0, 20.0, 0.5, True)):
-            spot(name, q + d, q + [0.0, 0.0, -1.0], level, colour, cone, soft, blend, gloss)
-        spot("court.cells", q + kit.unit(eye - q) * 110.0, q, g("court_cells", 0.10), (1.0, 0.86, 0.66), 24.0, 7.0, 0.5, False)
+            light.spot(name, q + d, q + [0.0, 0.0, -1.0], colour, studio=SPOT * level, cone=cone, soft=soft, blend=blend,
+                       glossy=gloss)
+        light.spot("court.cells", q + kit.unit(eye - q) * 110.0, q, (1.0, 0.86, 0.66), studio=SPOT * g("court_cells", 0.10),
+                   cone=24.0, soft=7.0, blend=0.5, glossy=False)
         if queen is not None:
-            spot("queen.key", q + [-34.0, -40.0, 58.0], q, g("queen_key", 0.35), (1.0, 0.92, 0.76), 12.0, 6.0, 0.7)
+            light.spot("queen.key", q + [-34.0, -40.0, 58.0], q, (1.0, 0.92, 0.76), studio=SPOT * g("queen_key", 0.35),
+                       cone=12.0, soft=6.0, blend=0.7)
 
     # ---- Clover: the hive's glow on her face from the front right, the dawn behind her from the entrance, a glint
     # in each eye, and a broad faint fill from below (the only one of the four that reaches the Queen's comb, at
@@ -1222,10 +1156,10 @@ def build(params):
                 ("clover.eye", (9.0, -44.0, 13.0), face, 45.4, g("clover_eye", 0.14), (1.0, 0.98, 0.95), 2.5,
                  2.0 * c_size)):
             reach, soft = reach * c_size, soft * c_size
-            spot(name, to + kit.unit(d) * reach, to, level, colour, 2.0 * math.degrees(math.atan((within + soft) / reach)),
-                 soft, 0.1)
-        lamp("clover.fill", c + np.array([-18.0, -30.0, -8.0]) * c_size, c, 30.0 * c_size, g("clover_fill", 0.10),
-             (1.0, 0.62, 0.32), glossy=False)
+            light.spot(name, to + kit.unit(d) * reach, to, colour, studio=SPOT * level,
+                       cone=2.0 * math.degrees(math.atan((within + soft) / reach)), soft=soft, blend=0.1)
+        light.lamp("clover.fill", c + np.array([-18.0, -30.0, -8.0]) * c_size, c, (1.0, 0.62, 0.32), size=30.0 * c_size,
+                   studio=g("clover_fill", 0.10), glossy=False)
 
     for ob in bpy.data.objects:                                           # nothing here may be light-linked
         if ob.type == "LIGHT":
