@@ -117,33 +117,6 @@ def _mat_glow(name, color, strength):
     return m
 
 
-def _mat_clear_dome(name, ior):
-    """A cornea that bends what is under it and mirrors nothing (light and shadow rays pass straight through)."""
-    m, N = kit.material(name)
-    bend = N.new("ShaderNodeBsdfRefraction", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
-    clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (1, 1, 1, 1)})
-    lp = N.new("ShaderNodeLightPath")
-    through = N.math("MAXIMUM", lp.outputs["Is Shadow Ray"], lp.outputs["Is Diffuse Ray"])
-    N.output(N.new("ShaderNodeMixShader", inputs={0: through, 1: bend.outputs[0], 2: clear.outputs[0]}).outputs[0])
-    return m
-
-
-def _mat_lens(name, ior, radius):
-    """The magnifying lens: real glass that bends what is behind it everywhere, but mirrors only on the side away
-    from the handle (its own +Y), where a lens catches the sky. A mirror of the whole garden over the eye veils it."""
-    m, N = kit.material(name)
-    bend = N.new("ShaderNodeBsdfRefraction", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
-    glass = N.new("ShaderNodeBsdfGlass", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
-    y = N.new("ShaderNodeSeparateXYZ", inputs={0: N.new("ShaderNodeTexCoord").outputs["Object"]}).outputs["Y"]
-    lens = N.new("ShaderNodeMixShader", inputs={0: N.smooth(y, 0.45 * radius, 0.95 * radius), 1: bend.outputs[0],
-                                                2: glass.outputs[0]})
-    clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (1, 1, 1, 1)})
-    lp = N.new("ShaderNodeLightPath")
-    through = N.math("MAXIMUM", lp.outputs["Is Shadow Ray"], lp.outputs["Is Diffuse Ray"])
-    N.output(N.new("ShaderNodeMixShader", inputs={0: through, 1: lens.outputs[0], 2: clear.outputs[0]}).outputs[0])
-    return m
-
-
 def _clock(off_axis, clock):
     """A direction off_axis degrees from +Z, at `clock` degrees round it from +X toward +Y."""
     a, c = math.radians(off_axis), math.radians(clock)
@@ -285,82 +258,6 @@ def _grey_the_white(material, shade):
 # ------------------------------------------------------------------------------------------------- the hero flower
 
 
-def _floret(length, width, hood=True):
-    """One white clover floret: base at the origin, growing along +Z, its upper side toward +Y. A slim keel that
-    swells past the middle to a blunt tip turned a little up, with the folded banner petal lying close along its
-    top. Returns the keel (with 'along', 0 base .. 1 tip) and the banner (with 'uvw'; or None)."""
-    n = 20
-    t = np.linspace(0.0, 1.0, n)
-    rise = lambda q: 0.10 * length * q ** 2.2
-    swell = lambda q: 0.34 + 0.66 * np.sin(np.pi * q ** 1.3) ** 0.75
-    path = np.stack([np.zeros(n), rise(t), length * t], 1)
-    keel = kit.tube(path, 0.5 * width * swell(t), 14, ref=(1.0, 0.0, 0.0))
-    if not hood:
-        return keel, None
-
-    def banner(u, v):
-        q = 0.40 + 0.63 * u                                                         # along the keel and just past its tip
-        qk = np.minimum(q, 1.0)
-        s = v - 0.5
-        w = 1.04 * width * flora.round_tip(u)
-        ridge = rise(qk) + 0.5 * width * swell(qk) + 0.035 * width + 0.10 * width * u ** 2
-        return np.stack([s * w, ridge - 0.50 * np.abs(s) * w - 0.6 * w * s ** 2, length * q], -1)
-
-    return keel, flora.solid(kit.grid(11, 7, banner), 0.045 * width)
-
-
-def _clover_ball(seed, radius=4.2, count=190, hood=True):
-    """A white clover flower head for a close look, centred on the origin: a ball of many slim florets, the lowest
-    ones drooping and blushed, the crown's young ones short, tight and a little green. Returns the Geo (with
-    'col')."""
-    rng = np.random.default_rng([707, seed])
-    dirs = kit.fib_sphere(count)
-    dirs = dirs[dirs[:, 2] > -0.62]
-    white, cream, green = lin3("#fffaf0"), lin3("#e9edc4"), lin3("#b9d184")
-    geos = []
-    for d in dirs:
-        low = float(smoothstep(0.1, -0.6, d[2]))
-        young = float(smoothstep(0.88, 0.995, d[2]))
-        dd = unit(d + np.array([0.0, 0.0, -0.9]) * low + rng.normal(size=3) * 0.08)
-        length = radius * 0.64 * rng.uniform(0.93, 1.07) * (1.0 - 0.14 * young)
-        width = radius * 0.165 * rng.uniform(0.9, 1.1) * (1.0 - 0.10 * young)
-        keel, hood_geo = _floret(length, width, hood)
-        t = keel.attrs["along"][:, None]
-        blush = low * rng.uniform(0.5, 1.0)
-        tip = white * (1 - 0.30 * young) + green * 0.30 * young
-        col = (cream * (1 - 0.5 * young) + green * 0.5 * young) * (1 - t) + tip * t
-        col = col * (1 - blush) + (lin3("#d9b3a0") * (1 - t) + lin3("#f3dfd2") * t) * blush
-        base = smoothstep(0.20, 0.04, t)                                            # the little green cup it sits in
-        col = col * (1 - base) + lin3("#9fbf6a") * base
-        parts = [flora.paint(keel, col)]
-        if hood_geo is not None:
-            v = smoothstep(0.0, 0.5, hood_geo.attrs["uvw"][:, 0:1])
-            hcol = (white * (1 - 0.22 * young) + green * 0.22 * young) * v + lin3("#f1ecd4") * (1 - v)
-            hcol = hcol * (1 - 0.8 * blush) + lin3("#f1d9cc") * 0.8 * blush
-            parts.append(flora.paint(hood_geo, hcol))
-        side = UP - dd * dd[2]
-        if np.linalg.norm(side) < 0.25:
-            side = np.array([0.0, -1.0, 0.0]) - dd * -dd[1]
-        yf = unit(side)
-        R = np.stack([np.cross(yf, dd), yf, dd], 1)
-        geos.append(Geo.merge(parts).transformed(kit.frame(d * radius * 0.34, R)))
-    geos.append(flora.paint(kit.uv_sphere(radius * 0.5, 28, 16), lin3("#cfdc9a")))
-    return Geo.merge(geos)
-
-
-def _height_on(geo, xy, reach=0.34):
-    """The top of a Geo above a point (x, y) of its own space: the highest vertex within `reach`."""
-    d = np.hypot(geo.verts[:, 0] - xy[0], geo.verts[:, 1] - xy[1])
-    near = geo.verts[d < reach, 2]
-    return float(near.max()) if len(near) else float(geo.verts[np.argmin(d), 2])
-
-
-def _grains(points, rng, size=(0.030, 0.058)):
-    """Pollen grains: a small, slightly uneven ball at each point."""
-    return Geo.merge([kit.uv_sphere(rng.uniform(*size) * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(kit.frame(p))
-                      for p in points])
-
-
 def _stalk(height, radius=0.5, lean=(0.9, -0.6)):
     """A flower stalk from the ground up to a head centred `height` above it (the head is the origin)."""
     pts = np.array([[lean[0], lean[1], -height], [lean[0] * 0.6, lean[1] * 0.6, -height * 0.5], [0.0, 0.0, -1.2]])
@@ -434,8 +331,8 @@ class _Shot:
 
 
 def _light(g, heading):
-    """The light: late morning, the sun ahead and to the right, so it reaches Clover's face over the giant's shoulder, and the render's
-    settings. Not a stage: every stage is lit by it."""
+    """The light: late morning, the sun ahead and to the right, so it reaches Clover's face over the giant's
+    shoulder, and the render's settings. Not a stage: every stage is lit by it."""
     light.outdoor(g("time", "late_morning"), sun_azimuth=math.degrees(heading) + g("sun_off", 60.0),
                   sun_elevation=g("sun_elevation", 46.0), cloud_band=(g("cloud_lo", 5.0), g("cloud_hi", 26.0)),
                   cloud_seed=g("cloud_seed", 3), exposure=g("exposure", None))      # None: the preset's own
@@ -459,7 +356,7 @@ def _eye(g, s):
         bpy.data.meshes.remove(data)
     # his eye mirrors nothing: an eye this size full of sky and meadow goes milky. The dome over it only bends,
     # the film of tear is taken off, and the sparkle is painted on
-    dome = _mat_clear_dome("h07.cornea", 1.376)
+    dome = kit.mat_clear_glass("h07.cornea", 1.376)
     rig = child.rig_of(rafi)
     for nm, blocks in (("Rafi.lashes", bpy.data.hair_curves), ("Rafi.lashline", bpy.data.meshes)):    # the kit's: see above
         data = bpy.data.objects[nm].data
@@ -492,7 +389,8 @@ def _eye(g, s):
     glass = props.magnifying_glass(coll, lens_radius=lens_units, focal_length=focal, handle_length=props.GLASS_HANDLE_L * sz,
                                    handle_radius=props.GLASS_HANDLE_R * sz, name="glass", matrix=G, parent=rafi,
                                    ior=1.5)
-    props.lens_object(glass).data.materials[0] = _mat_lens("h07.lens", 1.5, lens_units)
+    props.lens_object(glass).data.materials[0] = kit.mat_clear_glass(
+        "h07.lens", 1.5, mirror_rise=(0.45 * lens_units, 0.95 * lens_units))       # it mirrors on the side away from the handle
     d_l = d_c * g("lens_depth", 0.87)
     lens_at = at(g("lens_x", 2400.0), g("lens_y", 520.0), d_l)
     k = frame.size_at(d_l, g("lens_r", 400.0), cam, SIZE) / lens_units
@@ -547,7 +445,7 @@ def _clover(g, s):
     W, H = SIZE
     petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     radius = g("head_radius", 4.2)
-    ball = _clover_ball(1, radius, hood=bool(g("hood", 1)))
+    ball = flora.clover_ball(np.random.default_rng([707, 1]), radius, 190, hood=bool(g("hood", 1)))
     ball_top = float(ball.verts[:, 2].max())
     top = at(g("clover_x", 760.0), g("clover_y", 690.0), d_c)
     centre = top - UP * ball_top
@@ -564,7 +462,7 @@ def _clover(g, s):
         sx = 1.0 if side == "L" else -1.0
         x, y = sx * FEET[which][0], FEET[which][1]
         p = S[:, 0] * x + S[:, 1] * y
-        return ("foot", x, y, _height_on(ball, p[:2]) - ball_top + sink - 0.02)
+        return ("foot", x, y, kit.height_on(ball, p[:2], 0.34) - ball_top + sink - 0.02)
 
     pose = dict(preset="perch", pitch=g("clover_pitch", 13.0), head_turn=g("head_turn", -12.0),
                 head_nod=g("head_nod", -10.0), head_tilt=g("head_tilt", -5.0),
@@ -590,11 +488,11 @@ def _clover(g, s):
     near_top = smoothstep(0.60 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.80 * ball_top)
     pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 240)), rng, weight=near_top)
     yellow = bpy.data.materials["Clover.dust"]
-    _grains(pts + nrm * 0.03, rng).to_object("hero.clover.pollen", coll, hero, yellow)
+    bee.grains(pts + nrm * 0.03, rng, (0.030, 0.058)).to_object("hero.clover.pollen", coll, hero, yellow)
     n_air = int(g("motes", 10))
     if n_air:
         air = _pixels(cam, rng.uniform(250.0, 1420.0, n_air), rng.uniform(380.0, 930.0, n_air), d_c + rng.uniform(-5.0, 4.0, n_air))
-        _grains(air, rng, (0.024, 0.040)).to_object("pollen in the air", coll, None, yellow)
+        bee.grains(air, rng, (0.024, 0.040)).to_object("pollen in the air", coll, None, yellow)
     bpy.context.view_layer.update()
     corneas = bee.eye_objects(clover)
     eye_mid = np.mean([np.array(o.matrix_world.translation) for o in corneas], 0)
@@ -602,14 +500,12 @@ def _clover(g, s):
     # the lens radius that gives the far garden a blur `blur` pixels across
     kit.depth_of_field(cam, focus, g("blur", 70.0) * tan * focus / W)
     # a sparkle high in each eye and a small one low, painted on: the way the light falls, and the same in both
-    for ob in corneas:
-        Rc = np.array(ob.matrix_world)[:3, :3]
-        Rc = Rc / np.linalg.norm(Rc, axis=0)
-        out, see = Rc[:, 2], unit(cam_pos - np.array(ob.matrix_world.translation))
-        hi = unit(0.9 * out + 0.6 * see + g("glint_up", 0.75) * cam_u + g("glint_right", 0.35) * cam_r)
-        lo = unit(0.9 * out + 0.6 * see - 0.55 * cam_u - 0.30 * cam_r)
-        eyes.spot(ob, hi @ Rc, g("glint", 0.17), glow, f"{ob.name}.sparkle")
-        eyes.spot(ob, lo @ Rc, 0.42 * g("glint", 0.17), glow, f"{ob.name}.sparkle.small")
+    def aim(out, at):
+        see = unit(cam_pos - at)
+        return (0.9 * out + 0.6 * see + g("glint_up", 0.75) * cam_u + g("glint_right", 0.35) * cam_r,
+                0.9 * out + 0.6 * see - 0.55 * cam_u - 0.30 * cam_r)
+
+    eyes.aimed_glints(corneas, aim, g("glint", 0.17), glow, name="sparkle")
     _key.update({"Clover": clover, "Clover's face": corneas, "pollen pellets": bpy.data.objects["Clover.pellets"]})
 
 
@@ -647,7 +543,8 @@ def _middle(g, s):
     coll, at, cam_r = bpy.context.scene.collection, s.at, s.basis[2]
     petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     radius = g("head_radius", 4.2)
-    plain = kit.hide_source(_clover_ball(2, radius, count=90, hood=False).to_object("mid.clover.plain", coll, None, petal))
+    plain = kit.hide_source(flora.clover_ball(np.random.default_rng([707, 2]), radius, 90, hood=False).to_object(
+        "mid.clover.plain", coll, None, petal))
     hero = bpy.data.objects.get("hero.clover.flower")
     heads = ((hero or plain).data, plain.data)
     for i, (px, py, depth, which) in enumerate(MID_HEADS):
@@ -668,7 +565,8 @@ def _carpet(g, s):
     and far out of focus, they fill the bottom of the picture. A dandelion stands beside them, out of the picture
     on the sun's side, its flower between the sun and the carpet, so the carpet lies in its shade and takes only the
     sky's light."""
-    coll, at, d_c, eye, fwd, right, heading = bpy.context.scene.collection, s.at, s.d_c, s.eye, s.fwd, s.right, s.heading
+    coll, at, d_c, eye, fwd, right = bpy.context.scene.collection, s.at, s.d_c, s.eye, s.fwd, s.right
+    heading = s.heading
     petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     Rw = np.stack([right, fwd, UP], 1)                                              # a leaf's own x, y, z in the world
     tones = np.random.default_rng([707, 31]).uniform(0.88, 1.08, len(NEAR_LEAVES))

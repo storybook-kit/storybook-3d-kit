@@ -56,7 +56,7 @@ import numpy as np
 from storybook3d import core as kit
 from storybook3d import frame, light, shading
 from storybook3d.cast import bee, child, eyes, props
-from storybook3d.core import Geo, apply, lin3, rot, smoothstep, unit
+from storybook3d.core import Geo, apply, rot, smoothstep, unit
 from storybook3d.sets import flora, garden
 
 SIZE = (3200, 1600)
@@ -161,6 +161,16 @@ def stage(g):
                           grip=Mroot @ G @ kit.frame((0.0, 0.0, 0.0), rot("y", rig.grip_roll["L"])))
 
 
+# the clover head behind the glass (flora.clover_ball): coarser florets than the kit's (16 rings of 12 sides), each
+# with a broader banner that narrows toward its base, and warmer colours
+CLOVER = flora.CloverBall(
+    floret=flora.FloretShape(points=16, sides=12, rise=(0.11, 2.1), swell=(0.36, 0.64, 1.28, 0.72), keel=(0.5, 0.44),
+                             banner_span=(0.36, 0.70), banner=(1.10, 0.62, 0.7), taper=(0.8, 0.3), ridge=(0.04, 0.14),
+                             fold=(0.52, 0.55), grid=(10, 7), thickness=0.05),
+    lowest=-0.6, droop=(0.12, -0.58), young=(0.86, 0.995), jitter=0.09, width=0.17, length_spread=(0.92, 1.08),
+    young_short=0.15, cream="#eaeec6", green="#bcd389", blush=("#d6ae9c", "#f2dccf"), cup="#a2c06c",
+    banner_base="#f1ecd6", banner_blush="#f0d8cb")
+
 # for the layout check: a hand from wrist to fingertips in its own frame, and his head without the hair in its own
 # frame: points on the skull, the jaw, both cheeks (out to where they blend into the face), the chin and the nose
 HAND_BOX = np.array([[x, y, z] for x in (-11.0, 11.0) for y in (0.0, 44.0) for z in (-8.0, 14.0)])
@@ -224,33 +234,6 @@ def _proxy(name, points):
     return ob
 
 
-def _mat_lens(name, ior, mirror):
-    """The magnifying lens: real glass that bends what is behind it, with its mirror turned down to `mirror` (1 is
-    true glass) so the sky it reflects does not veil the bee. Light and shadow rays pass straight through."""
-    m, N = kit.material(name)
-    bend = N.new("ShaderNodeBsdfRefraction", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
-    glass = N.new("ShaderNodeBsdfGlass", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
-    lens = N.new("ShaderNodeMixShader", inputs={0: mirror, 1: bend.outputs[0], 2: glass.outputs[0]})
-    clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (1, 1, 1, 1)})
-    lp = N.new("ShaderNodeLightPath")
-    through = N.math("MAXIMUM", lp.outputs["Is Shadow Ray"], lp.outputs["Is Diffuse Ray"])
-    N.output(N.new("ShaderNodeMixShader", inputs={0: through, 1: lens.outputs[0], 2: clear.outputs[0]}).outputs[0])
-    return m
-
-
-def _glints(corneas, aim, size, lift, material):
-    """The white glint in each eye, painted on: one high and toward the sun, a small one low on the other side, the
-    same in both eyes. aim(out) gives the two directions (world) for an eye whose outward axis is `out`."""
-    made = []
-    for ob in corneas:
-        Rc = np.array(ob.matrix_world)[:3, :3]
-        Rc = Rc / np.linalg.norm(Rc, axis=0)
-        hi, lo = aim(Rc[:, 2])
-        made.append(eyes.spot(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
-        made.append(eyes.spot(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
-    return made
-
-
 def _off_axis(out, toward, degrees):
     """The direction `degrees` away from the axis `out`, leaning toward `toward`."""
     t = unit(np.asarray(toward, np.float64) - out * float(np.dot(toward, out)))
@@ -258,14 +241,9 @@ def _off_axis(out, toward, degrees):
     return math.cos(a) * out + math.sin(a) * t
 
 
-def _mat_glint(strength):
-    """The glints' white, which shows whatever the light (made once)."""
-    m = bpy.data.materials.get("h01.glint")
-    if m is None:
-        m, N = kit.material("h01.glint")
-        white = N.new("ShaderNodeEmission", inputs={"Color": (1.0, 0.98, 0.94, 1.0), "Strength": strength})
-        N.output(white.outputs[0])
-    return m
+def _mat_glint(g):
+    """The glints' white (eyes.material), under this page's own name."""
+    return eyes.material(g("glint", 3.0), name="h01.glint")
 
 
 def _plain_yoke(name, top):
@@ -288,7 +266,7 @@ def _the_glass(g, coll, gl, matrix=None):
                                    handle_length=gl["handle_length"], handle_radius=gl["handle_radius"], matrix=matrix)
     lens = props.lens_object(glass)
     if g("lens_mirror", 0.6) < 1.0:
-        lens.data.materials[0] = _mat_lens("h01.lens", 1.5, g("lens_mirror", 0.6))
+        lens.data.materials[0] = kit.mat_clear_glass("h01.lens", 1.5, mirror=g("lens_mirror", 0.6))
     ring = gl["lens_radius"] + 1.3
     ang = np.linspace(-0.055, 0.055, 9)
     arc = np.stack([ring * np.cos(ang), gl["reach"] + ring * np.sin(ang), np.zeros_like(ang)], 1)
@@ -409,81 +387,6 @@ def _lamp_seen(name, at, to, size, radiance, color, coll):
     return ob
 
 
-# ------------------------------------------------------------------------------------------------- the flower in the glass
-
-
-def _floret(length, width):
-    """One white clover floret: base at the origin, growing along +Z, its upper side toward +Y. The keel is a slim
-    tube that swells past the middle to a blunt tip turned a little up; the standard petal lies folded along its top
-    and opens a little past the tip. Returns the keel (with 'along', 0 base .. 1 tip) and the standard (with 'uvw')."""
-    n = 16
-    t = np.linspace(0.0, 1.0, n)
-    rise = lambda q: 0.11 * length * q ** 2.1
-    swell = lambda q: 0.36 + 0.64 * np.sin(np.pi * q ** 1.28) ** 0.72
-    keel = kit.tube(np.stack([np.zeros(n), rise(t), length * t], 1),
-                    np.stack([0.5 * width * swell(t), 0.44 * width * swell(t)], 1), 12, ref=(1.0, 0.0, 0.0))
-
-    def standard(u, v):
-        q = 0.36 + 0.70 * u                                                         # along the keel and a little past its tip
-        qk = np.minimum(q, 1.0)
-        s = v - 0.5
-        w = 1.10 * width * np.sin(np.pi * np.clip(u, 0.0, 1.0) ** 0.62) ** 0.7 * (0.8 + 0.3 * u)
-        ridge = rise(qk) + 0.44 * width * swell(qk) + 0.04 * width + 0.14 * width * u ** 2
-        return np.stack([s * w, ridge - 0.52 * np.abs(s) * w - 0.55 * w * s ** 2, length * q], -1)
-
-    return keel, flora.solid(kit.grid(10, 7, standard), 0.05 * width)
-
-
-def clover_ball(seed, radius=4.4, count=150):
-    """A white clover flower head for a close look, centred on the origin: a ball of slim florets, the lowest ones
-    older, drooping and blushed, the young ones at the crown short, tight and a little green. Returns the Geo ('col')."""
-    rng = np.random.default_rng([101, seed])
-    dirs = kit.fib_sphere(count)
-    dirs = dirs[dirs[:, 2] > -0.6]
-    white, cream, green = lin3("#fffaf0"), lin3("#eaeec6"), lin3("#bcd389")
-    old_base, old_tip = lin3("#d6ae9c"), lin3("#f2dccf")
-    geos = []
-    for d in dirs:
-        low = float(smoothstep(0.12, -0.58, d[2]))
-        young = float(smoothstep(0.86, 0.995, d[2]))
-        dd = unit(d + np.array([0.0, 0.0, -0.9]) * low + rng.normal(size=3) * 0.09)
-        length = radius * 0.64 * rng.uniform(0.92, 1.08) * (1.0 - 0.15 * young)
-        width = radius * 0.17 * rng.uniform(0.9, 1.1) * (1.0 - 0.10 * young)
-        keel, std = _floret(length, width)
-        t = keel.attrs["along"][:, None]
-        blush = low * rng.uniform(0.5, 1.0)
-        base, tip = cream * (1 - 0.5 * young) + green * 0.5 * young, white * (1 - 0.3 * young) + green * 0.3 * young
-        col = base * (1 - t) + tip * t
-        col = col * (1 - blush) + (old_base * (1 - t) + old_tip * t) * blush
-        cup = smoothstep(0.20, 0.04, t)                                             # the little green cup it sits in
-        col = col * (1 - cup) + lin3("#a2c06c") * cup
-        u = smoothstep(0.0, 0.5, std.attrs["uvw"][:, 0:1])
-        scol = (white * (1 - 0.22 * young) + green * 0.22 * young) * u + lin3("#f1ecd6") * (1 - u)
-        scol = scol * (1 - 0.8 * blush) + lin3("#f0d8cb") * 0.8 * blush
-        side = UP - dd * dd[2]
-        if np.linalg.norm(side) < 0.25:
-            side = np.array([0.0, -1.0, 0.0]) + dd * dd[1]
-        yf = unit(side)
-        R = np.stack([np.cross(yf, dd), yf, dd], 1)
-        floret = Geo.merge([flora.paint(keel, col), flora.paint(std, scol)])
-        geos.append(floret.transformed(kit.frame(d * radius * 0.34, R)))
-    geos.append(flora.paint(kit.uv_sphere(radius * 0.5, 28, 16), lin3("#cfdc9a")))
-    return Geo.merge(geos)
-
-
-def _height_on(geo, xy, reach=0.36):
-    """The top of a Geo over a point (x, y) of its own space: its highest vertex within `reach`."""
-    d = np.hypot(geo.verts[:, 0] - xy[0], geo.verts[:, 1] - xy[1])
-    near = geo.verts[d < reach, 2]
-    return float(near.max()) if len(near) else float(geo.verts[np.argmin(d), 2])
-
-
-def _grains(points, rng, size=(0.030, 0.056)):
-    """Pollen grains: a small, slightly uneven ball at each point."""
-    return Geo.merge([kit.uv_sphere(rng.uniform(*size) * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(kit.frame(p))
-                      for p in points])
-
-
 # ------------------------------------------------------------------------------------------------- the picture
 
 
@@ -536,14 +439,14 @@ def _rafi(g, p):
     # his eyes mirror nothing (a brown eye full of lawn and sky goes green and milky): the dome over each only
     # bends, the film of tear is left out, and the glints are painted on, as Clover's are: one over the pupil's
     # upper edge on the side toward us, where the lids leave both eyes open, and a small one low on the other side
-    dome = _mat_lens("h01.cornea", 1.376, 0.0)
+    dome = kit.mat_clear_glass("h01.cornea", 1.376, mirror=0.0)
     for s in ("L", "R"):
         bpy.data.objects[f"Rafi.tear.{s}"].hide_render = True
         bpy.data.objects[f"Rafi.cornea.{s}"].data.materials[0] = dome
     see, east = unit(eye - head_at), np.array([1.0, 0.0, 0.0])
-    _glints(child.eye_objects(rafi), lambda out: (_off_axis(out, 0.9 * UP + 0.6 * see, g("glint_off", 12.0)),
-                                                  _off_axis(out, -0.8 * UP - 0.5 * east, 15.0)),
-            g("rafi_glint_size", 3.7), 0.16, _mat_glint(g("glint", 3.0)))
+    aim = lambda out, at: (_off_axis(out, 0.9 * UP + 0.6 * see, g("glint_off", 12.0)),
+                           _off_axis(out, -0.8 * UP - 0.5 * east, 15.0))
+    eyes.aimed_glints(child.eye_objects(rafi), aim, g("rafi_glint_size", 3.7), _mat_glint(g), lift=0.16)
     _key.update({"Rafi's face": _proxy("key.head", gl["head"]),
                  "Rafi's hand on the glass": _proxy("key.hand.L", gl["hands"]["L"]),
                  "Rafi's hand on his knee": _proxy("key.hand.R", gl["hands"]["R"]),
@@ -567,7 +470,7 @@ def _model(g, p):
     focal = g("focal", 100.0) * gl["scale"]
     sc = g("hero_scale", 5.8)
     radius = g("ball_radius", 4.4)
-    ball = clover_ball(1, radius)
+    ball = flora.clover_ball(np.random.default_rng([101, 1]), radius, 150, CLOVER)
     ball_top = float(ball.verts[:, 2].max())
     # the point of the model on the lens's axis: a little above the top of the flower, so she fills the glass
     on_axis = lens_at + away * g("behind", 0.66) * focal
@@ -588,10 +491,10 @@ def _model(g, p):
         sx = 1.0 if side == "L" else -1.0
         x, y = sx * FEET[which][0], FEET[which][1]
         p = S[:, 0] * x + S[:, 1] * y
-        return ("foot", x, y, _height_on(ball, p[:2]) - ball_top + sink - 0.02)
+        return ("foot", x, y, kit.height_on(ball, p[:2], 0.36) - ball_top + sink - 0.02)
 
     sip_at = S[:, 1] * -g("sip_ahead", 2.25) + S[:, 0] * g("sip_left", 0.25)      # the floret she is drinking from
-    sip_at = top + sc * (sip_at + UP * (_height_on(ball, sip_at[:2]) - ball_top - 0.10))
+    sip_at = top + sc * (sip_at + UP * (kit.height_on(ball, sip_at[:2], 0.36) - ball_top - 0.10))
     # her left antenna is lifted up and forward, across the camera's line of sight and a little toward the camera:
     # the loop at its tip is seen flat on, against the leaves, clear of her wing
     head_c = top + sc * (-1.38 * S[:, 1] + 1.74 * UP)
@@ -617,7 +520,7 @@ def _model(g, p):
     r_out = np.linalg.norm(ball.verts, axis=1)
     near_top = smoothstep(0.55 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.8 * ball_top)
     pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 90)), rng, weight=near_top)
-    parts.append(_grains(pts + nrm * 0.03, rng).to_object("hero.pollen", coll, hero,
+    parts.append(bee.grains(pts + nrm * 0.03, rng, (0.030, 0.056)).to_object("hero.pollen", coll, hero,
                                                           bpy.data.materials["Clover.dust"]))
     # clover leaves close behind her, inside the focal length (farther back the lens would turn them over): the
     # green she is seen against. Life size; the lens enlarges them more than it does her
@@ -659,9 +562,9 @@ def _model(g, p):
     model = [o for o in parts + list(clover.children_recursive) if o.type in {"MESH", "CURVES"}]
     shading.rescale_materials(list(clover.children_recursive) + [bpy.data.objects["hero.pollen"]], sc)   # her dust too
     # the white glint in each eye, painted on (she is seen through the glass: "the camera" is the lens)
-    model += _glints(bee.eye_objects(clover), lambda out: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
-                                                            0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
-                     g("glint_size", 0.17), 0.02, _mat_glint(g("glint", 3.0)))
+    model += eyes.aimed_glints(bee.eye_objects(clover), lambda out, at: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
+                                                                         0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
+                               g("glint_size", 0.17), _mat_glint(g))
     _only_through_glass(model)
     _key.update({"Clover": clover})
     # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
