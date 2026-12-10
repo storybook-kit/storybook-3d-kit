@@ -41,8 +41,11 @@ glass, and the linked lamp this page used to have showed in the lens as a pale p
 only such rays find keeps that patch (_lamp_seen; `fill_seen` 0 takes it away).
 
 Every number below can be overridden for a test with --set name=value; pixel positions are on the 3200 x 1600
-canvas. Test aids: only=rafi, only=hero (the glass and the model), only=garden; without=lawn+clover (garden parts);
-report=1 (peak memory by stage and the heaviest objects).
+canvas. build() solves the staging once (stage()), then runs the stages in order: _rafi (or, when he is left out
+and the model is not, _glass_alone: the glass where his hand would hold it), _model, _garden (a plain lawn in its
+place when it is left out) and _front. Test aids: --set <stage>=0 leaves a stage out (STAGES: model=0 garden=0
+front=0 is Rafi alone; rafi=0 garden=0 front=0 the glass and the model); without=lawn+clover leaves parts of the
+garden out (_garden); report=1 (peak memory by stage and the heaviest objects).
 """
 import dataclasses
 import math
@@ -51,8 +54,8 @@ import bpy
 import numpy as np
 
 from storybook3d import core as kit
-from storybook3d import frame, light
-from storybook3d.cast import bee, child, props
+from storybook3d import frame, light, shading
+from storybook3d.cast import bee, child, eyes, props
 from storybook3d.core import Geo, apply, lin3, rot, smoothstep, unit
 from storybook3d.sets import flora, garden
 
@@ -61,6 +64,7 @@ SAMPLES = 48
 ADAPTIVE_THRESHOLD = 0.01
 WORDS = "top"
 SPREAD = True
+STAGES = ("rafi", "model", "garden", "front")
 UP = np.array([0.0, 0.0, 1.0])
 _key = {}
 STATS = {}     # what the last stage() solved: pixel places and sizes, for layout checks without a render
@@ -161,9 +165,9 @@ def stage(g):
 # frame: points on the skull, the jaw, both cheeks (out to where they blend into the face), the chin and the nose
 HAND_BOX = np.array([[x, y, z] for x in (-11.0, 11.0) for y in (0.0, 44.0) for z in (-8.0, 14.0)])
 HEAD_BALL = np.concatenate(
-    [flora.fib_sphere(48) * child.CRANIUM_R + child.CRANIUM_C, flora.fib_sphere(32) * child.JAW_R + child.JAW_C]
-    + [flora.fib_sphere(32) * (np.asarray(child.CHEEK_R) + 5.0) + np.asarray(child.CHEEK_C) * [sx, 1.0, 1.0] for sx in (1.0, -1.0)]
-    + [flora.fib_sphere(16) * (child.CHIN_R + 4.0) + child.CHIN_C, np.asarray([child.NOSE_TIP])])
+    [kit.fib_sphere(48) * child.CRANIUM_R + child.CRANIUM_C, kit.fib_sphere(32) * child.JAW_R + child.JAW_C]
+    + [kit.fib_sphere(32) * (np.asarray(child.CHEEK_R) + 5.0) + np.asarray(child.CHEEK_C) * [sx, 1.0, 1.0] for sx in (1.0, -1.0)]
+    + [kit.fib_sphere(16) * (child.CHIN_R + 4.0) + child.CHIN_C, np.asarray([child.NOSE_TIP])])
 
 
 # ------------------------------------------------------------------------------------------------- small helpers
@@ -174,23 +178,6 @@ def _only_through_glass(objects):
     for ob in objects:
         ob.visible_camera = False
         ob.visible_transmission = True
-
-
-def _rescale_materials(objects, k):
-    """Materials keep some lengths in scene units (how far light travels under the skin, how deep a bump is). On a
-    figure built at one size and shown at another those are multiplied by its scale."""
-    done = []
-    for ob in objects:
-        for slot in ob.material_slots:
-            m = slot.material
-            if m is None or m.name in done:
-                continue
-            done.append(m.name)
-            for n in m.node_tree.nodes:
-                if n.type == "BUMP":
-                    n.inputs["Distance"].default_value *= k
-                elif n.type == "BSDF_PRINCIPLED" and not n.inputs["Subsurface Scale"].is_linked:
-                    n.inputs["Subsurface Scale"].default_value *= k
 
 
 def _mem(g, label):
@@ -251,25 +238,6 @@ def _mat_lens(name, ior, mirror):
     return m
 
 
-def _glint(cornea, toward, size, material, name, lift=0.02):
-    """A painted catchlight lying on a cornea where its surface faces `toward` (a direction in the cornea's own
-    space), `size` across and `lift` clear of the surface, in the cornea's units. Returns the object, a child of the
-    cornea."""
-    co = np.empty(len(cornea.data.vertices) * 3)
-    cornea.data.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    d = unit(toward)
-    at = co[np.argmax(unit(co) @ d)]
-    near = co[np.linalg.norm(co - at, axis=1) < 1.2 * size]
-    n = np.linalg.svd(near - near.mean(0))[2][2] if len(near) >= 6 else unit(at)      # the surface's normal there
-    n = n if n @ d > 0 else -n
-    spot = kit.uv_sphere((0.5 * size, 0.4 * size, 0.02 * size), 24, 10)
-    ob = spot.to_object(name, None, cornea, material,
-                        matrix=kit.frame(at + n * lift, kit.basis_from(n, (1.0, 0.0, 0.0))))
-    ob.visible_shadow = False
-    return ob
-
-
 def _glints(corneas, aim, size, lift, material):
     """The white glint in each eye, painted on: one high and toward the sun, a small one low on the other side, the
     same in both eyes. aim(out) gives the two directions (world) for an eye whose outward axis is `out`."""
@@ -278,8 +246,8 @@ def _glints(corneas, aim, size, lift, material):
         Rc = np.array(ob.matrix_world)[:3, :3]
         Rc = Rc / np.linalg.norm(Rc, axis=0)
         hi, lo = aim(Rc[:, 2])
-        made.append(_glint(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
-        made.append(_glint(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
+        made.append(eyes.spot(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
+        made.append(eyes.spot(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
     return made
 
 
@@ -470,7 +438,7 @@ def clover_ball(seed, radius=4.4, count=150):
     """A white clover flower head for a close look, centred on the origin: a ball of slim florets, the lowest ones
     older, drooping and blushed, the young ones at the crown short, tight and a little green. Returns the Geo ('col')."""
     rng = np.random.default_rng([101, seed])
-    dirs = flora.fib_sphere(count)
+    dirs = kit.fib_sphere(count)
     dirs = dirs[dirs[:, 2] > -0.6]
     white, cream, green = lin3("#fffaf0"), lin3("#eaeec6"), lin3("#bcd389")
     old_base, old_tip = lin3("#d6ae9c"), lin3("#f2dccf")
@@ -519,249 +487,285 @@ def _grains(points, rng, size=(0.030, 0.056)):
 # ------------------------------------------------------------------------------------------------- the picture
 
 
-def build(params):
-    g = params.get
-    coll = bpy.context.scene.collection
-    W, H = SIZE
-    st, pose, gl = stage(g)
-    print("stage:", STATS, flush=True)
-    eye = st.eye
-    only = str(g("only", ""))                                                       # test aid: only=rafi, hero or garden
+@dataclasses.dataclass
+class _Page:
+    """What the stages share: the staging solved once (stage(): the camera, Rafi's pose, the glass's numbers), and
+    where the lens stands once the glass is built (_rafi, or _glass_alone without him)."""
+    st: object                   # the level camera (frame.Level)
+    pose: dict                   # Rafi's pose
+    gl: dict                     # the glass's numbers, his hands and head for the layout check (stage())
+    lens_at: np.ndarray = None   # the lens's centre
+    away: np.ndarray = None      # from the camera toward the lens
 
-    # ---- light: late morning, the sun over the camera's right shoulder, on his face and on the flower in the glass
-    # (the clouds stay low, under the words band)
+
+def _light(g, st):
+    """The light: late morning, the sun over the camera's right shoulder, on his face and on the flower in the glass
+    (the clouds stay low, under the words band), and the render's settings. Not a stage: every stage is lit by it."""
     light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", 146.0), sun_elevation=g("sun_elevation", 40.0),
                   cloud_band=(g("cloud_lo", 2.5), g("cloud_hi", 11.5)), cloud_seed=g("cloud_seed", 2),
                   clouds=g("clouds", 0.45), ground=g("ground", "#6f7a4c"), exposure=g("exposure", None))
     kit.cycles_quality(diffuse=3, glossy=4, transmission=8, transparent=24, clamp_indirect=5.0)
     # Embree's compact structure: about 150 MB less at full size, for 5 changed pixels in 5 million and no more time
     bpy.context.scene.cycles.debug_use_compact_bvh = bool(g("compact", 1))
-    cam = st.camera(clip=(5.0, 200000.0))
 
-    # ---- Rafi, and the glass in his left hand turned to face the camera
+
+def _rafi(g, p):
+    """Rafi, and the glass in his left hand turned to face the camera."""
+    coll, gl, pose, eye = bpy.context.scene.collection, p.gl, p.pose, p.st.eye
+    face = dict(eye_open=g("eye_open", 1.02), lower_lid=g("lower_lid", 0.12), brow_raise=g("brow_raise", 0.5),
+                brow_inner=g("brow_inner", 0.35), smile=g("smile", 0.36), mouth_open=g("mouth_open", 0.16),
+                pupil=g("pupil", 0.5))
+    rafi = child.make_child(coll, "summer", pose, face, lod=g("rafi_lod", 1), rotation=gl["turn"], name="Rafi",
+                            lens_to=tuple(eye))
+    _plain_yoke("Rafi", g("yoke", 127.5))
+    glass, lens_ob = _the_glass(g, coll, gl)
+    child.place_in_hand(rafi, "L", glass)
+    bpy.context.view_layer.update()
+    lens_at = np.array(lens_ob.matrix_world.translation)
+    head_at = apply(np.array(rafi.matrix_world), child.rig_of(rafi).F["head"][:3, 3])
+    # the shaded side of his face takes the lawn's warm light from the camera's left: a broad low lamp that only
+    # he and what he holds are lit by, since their own shaders draw it. His eyeballs lie under their clear domes,
+    # and the nap of his tee sends back a little more of a low light than a matt cloth would
+    fill_at = head_at + np.array([g("fill_x", -260.0), g("fill_y", -420.0), g("fill_z", -90.0)])
+    fill, fill_eyes = (_lamp_group(name, fill_at, head_at, 520.0, g("fill", 0.76), (1.0, 0.94, 0.84), under=under)
+                       for name, under in (("h01.fill", 0.0), ("h01.fill.eyes", 1.5)))      # past dome and glints
+    _lit_by([o for o in rafi.children_recursive if o.type in {"MESH", "CURVES"}], fill,
+            {"Rafi.eye": (fill_eyes, g("fill_eyes", 1.0)), "Rafi.tee": (fill, g("fill_tee", 1.05))})
+    if g("fill_seen", 1.07) > 0.0:
+        _lamp_seen("h01.fill.seen", fill_at, head_at, 520.0, g("fill_seen", 1.07), (1.0, 0.94, 0.84), coll)
+    # his eyes mirror nothing (a brown eye full of lawn and sky goes green and milky): the dome over each only
+    # bends, the film of tear is left out, and the glints are painted on, as Clover's are: one over the pupil's
+    # upper edge on the side toward us, where the lids leave both eyes open, and a small one low on the other side
+    dome = _mat_lens("h01.cornea", 1.376, 0.0)
+    for s in ("L", "R"):
+        bpy.data.objects[f"Rafi.tear.{s}"].hide_render = True
+        bpy.data.objects[f"Rafi.cornea.{s}"].data.materials[0] = dome
+    see, east = unit(eye - head_at), np.array([1.0, 0.0, 0.0])
+    _glints(child.eye_objects(rafi), lambda out: (_off_axis(out, 0.9 * UP + 0.6 * see, g("glint_off", 12.0)),
+                                                  _off_axis(out, -0.8 * UP - 0.5 * east, 15.0)),
+            g("rafi_glint_size", 3.7), 0.16, _mat_glint(g("glint", 3.0)))
+    _key.update({"Rafi's face": _proxy("key.head", gl["head"]),
+                 "Rafi's hand on the glass": _proxy("key.hand.L", gl["hands"]["L"]),
+                 "Rafi's hand on his knee": _proxy("key.hand.R", gl["hands"]["R"]),
+                 "the lens": [lens_ob, bpy.data.objects[f"{glass.name}.rim"]]})
+    p.lens_at = lens_at
+
+
+def _glass_alone(g, p):
+    """The glass where his hand would hold it, without him: for the model behind it when Rafi is left out."""
+    coll, gl = bpy.context.scene.collection, p.gl
+    glass, lens_ob = _the_glass(g, coll, gl, gl["grip"])
+    bpy.context.view_layer.update()
+    lens_at = np.array(lens_ob.matrix_world.translation)
+    p.lens_at = lens_at
+
+
+def _model(g, p):
+    """Behind the glass: the clover head and Clover, a model larger than life that only the glass shows."""
+    coll, gl, eye, lens_at, away = bpy.context.scene.collection, p.gl, p.st.eye, p.lens_at, p.away
     model = []
-    if only not in ("hero", "garden"):
-        face = dict(eye_open=g("eye_open", 1.02), lower_lid=g("lower_lid", 0.12), brow_raise=g("brow_raise", 0.5),
-                    brow_inner=g("brow_inner", 0.35), smile=g("smile", 0.36), mouth_open=g("mouth_open", 0.16),
-                    pupil=g("pupil", 0.5))
-        rafi = child.make_child(coll, "summer", pose, face, lod=g("rafi_lod", 1), rotation=gl["turn"], name="Rafi",
-                                lens_to=tuple(eye))
-        _plain_yoke("Rafi", g("yoke", 127.5))
-        glass, lens_ob = _the_glass(g, coll, gl)
-        child.place_in_hand(rafi, "L", glass)
-        bpy.context.view_layer.update()
-        lens_at = np.array(lens_ob.matrix_world.translation)
-        head_at = apply(np.array(rafi.matrix_world), child.rig_of(rafi).F["head"][:3, 3])
-        # the shaded side of his face takes the lawn's warm light from the camera's left: a broad low lamp that only
-        # he and what he holds are lit by, since their own shaders draw it. His eyeballs lie under their clear domes,
-        # and the nap of his tee sends back a little more of a low light than a matt cloth would
-        fill_at = head_at + np.array([g("fill_x", -260.0), g("fill_y", -420.0), g("fill_z", -90.0)])
-        fill, fill_eyes = (_lamp_group(name, fill_at, head_at, 520.0, g("fill", 0.76), (1.0, 0.94, 0.84), under=under)
-                           for name, under in (("h01.fill", 0.0), ("h01.fill.eyes", 1.5)))      # past dome and glints
-        _lit_by([o for o in rafi.children_recursive if o.type in {"MESH", "CURVES"}], fill,
-                {"Rafi.eye": (fill_eyes, g("fill_eyes", 1.0)), "Rafi.tee": (fill, g("fill_tee", 1.05))})
-        if g("fill_seen", 1.07) > 0.0:
-            _lamp_seen("h01.fill.seen", fill_at, head_at, 520.0, g("fill_seen", 1.07), (1.0, 0.94, 0.84), coll)
-        # his eyes mirror nothing (a brown eye full of lawn and sky goes green and milky): the dome over each only
-        # bends, the film of tear is left out, and the glints are painted on, as Clover's are: one over the pupil's
-        # upper edge on the side toward us, where the lids leave both eyes open, and a small one low on the other side
-        dome = _mat_lens("h01.cornea", 1.376, 0.0)
-        for s in ("L", "R"):
-            bpy.data.objects[f"Rafi.tear.{s}"].hide_render = True
-            bpy.data.objects[f"Rafi.cornea.{s}"].data.materials[0] = dome
-        see, east = unit(eye - head_at), np.array([1.0, 0.0, 0.0])
-        _glints(child.eye_objects(rafi), lambda out: (_off_axis(out, 0.9 * UP + 0.6 * see, g("glint_off", 12.0)),
-                                                      _off_axis(out, -0.8 * UP - 0.5 * east, 15.0)),
-                g("rafi_glint_size", 3.7), 0.16, _mat_glint(g("glint", 3.0)))
-        _key.update({"Rafi's face": _proxy("key.head", gl["head"]),
-                     "Rafi's hand on the glass": _proxy("key.hand.L", gl["hands"]["L"]),
-                     "Rafi's hand on his knee": _proxy("key.hand.R", gl["hands"]["R"]),
-                     "the lens": [lens_ob, bpy.data.objects[f"{glass.name}.rim"]]})
-    elif only == "hero":                                                            # test aid: the glass without the boy
-        glass, lens_ob = _the_glass(g, coll, gl, gl["grip"])
-        bpy.context.view_layer.update()
-        lens_at = np.array(lens_ob.matrix_world.translation)
-    else:
-        lens_at = np.array(STATS["lens_world"])
-    away = unit(lens_at - eye)
+    focal = g("focal", 100.0) * gl["scale"]
+    sc = g("hero_scale", 5.8)
+    radius = g("ball_radius", 4.4)
+    ball = clover_ball(1, radius)
+    ball_top = float(ball.verts[:, 2].max())
+    # the point of the model on the lens's axis: a little above the top of the flower, so she fills the glass
+    on_axis = lens_at + away * g("behind", 0.66) * focal
+    top = on_axis - UP * sc * g("view_above", 1.0) + np.array([g("hero_dx", -5.0), 0.0, 0.0])
+    centre = top - UP * sc * ball_top
+    hero = kit.empty("hero", coll, matrix=kit.frame(centre, np.eye(3) * sc))
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
+    parts = [ball.to_object("hero.flower", coll, hero, petal)]
+    # Clover: side on, turned a little to the camera, her left side (the curled antenna) nearest
+    rt = np.array([1.0, 0.0, 0.0])
+    fw = unit(np.array([away[0], away[1], 0.0]))
+    turn = math.radians(g("clover_turn", 42.0))
+    facing = -rt * math.cos(turn) - fw * math.sin(turn)
+    S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, facing)                         # her left, her back, up
+    sink = g("sink", 0.05)
 
-    _mem(g, "Rafi")
+    def foot(which, side):
+        sx = 1.0 if side == "L" else -1.0
+        x, y = sx * FEET[which][0], FEET[which][1]
+        p = S[:, 0] * x + S[:, 1] * y
+        return ("foot", x, y, _height_on(ball, p[:2]) - ball_top + sink - 0.02)
 
-    # ---- behind the glass: the clover head and Clover, a model larger than life that only the glass shows
-    if only not in ("rafi", "garden"):
-        focal = g("focal", 100.0) * gl["scale"]
-        sc = g("hero_scale", 5.8)
-        radius = g("ball_radius", 4.4)
-        ball = clover_ball(1, radius)
-        ball_top = float(ball.verts[:, 2].max())
-        # the point of the model on the lens's axis: a little above the top of the flower, so she fills the glass
-        on_axis = lens_at + away * g("behind", 0.66) * focal
-        top = on_axis - UP * sc * g("view_above", 1.0) + np.array([g("hero_dx", -5.0), 0.0, 0.0])
-        centre = top - UP * sc * ball_top
-        hero = kit.empty("hero", coll, matrix=kit.frame(centre, np.eye(3) * sc))
-        petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
-        parts = [ball.to_object("hero.flower", coll, hero, petal)]
-        # Clover: side on, turned a little to the camera, her left side (the curled antenna) nearest
-        rt = np.array([1.0, 0.0, 0.0])
-        fw = unit(np.array([away[0], away[1], 0.0]))
-        turn = math.radians(g("clover_turn", 42.0))
-        facing = -rt * math.cos(turn) - fw * math.sin(turn)
-        S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, facing)                         # her left, her back, up
-        sink = g("sink", 0.05)
+    sip_at = S[:, 1] * -g("sip_ahead", 2.25) + S[:, 0] * g("sip_left", 0.25)      # the floret she is drinking from
+    sip_at = top + sc * (sip_at + UP * (_height_on(ball, sip_at[:2]) - ball_top - 0.10))
+    # her left antenna is lifted up and forward, across the camera's line of sight and a little toward the camera:
+    # the loop at its tip is seen flat on, against the leaves, clear of her wing
+    head_c = top + sc * (-1.38 * S[:, 1] + 1.74 * UP)
+    curl_at = head_c + sc * (UP * g("curl_up", 1.25) + rt * g("curl_right", -1.05) + fw * g("curl_back", -0.35))
+    bee_pose = dict(preset="sip", pitch=g("clover_pitch", -3.0), head_turn=g("clover_head_turn", 16.0),
+                    head_nod=g("clover_head_nod", 8.0), head_tilt=g("clover_head_tilt", -4.0),
+                    wing_raise=g("wing_raise", 34.0), wing_sweep=g("wing_sweep", 48.0), wing_twist=-8.0, wing_droop=3.0,
+                    wings={"hind": (20.0, 66.0, -4.0)}, abdomen_curl=g("abdomen_curl", -6.0), clearance=False,
+                    antenna_fwd=g("antenna_fwd", 10.0), antenna_perk=g("antenna_perk", 12.0),
+                    tongue_target=tuple(sip_at), antenna_target={"L": tuple(curl_at)},
+                    legs={f"{w}.{s}": foot(w, s) for w in ("front", "mid", "hind") for s in ("L", "R")})
+    bee_face = dict(eye_open=g("clover_eye_open", 0.97), eye_size=g("clover_eye_size", 1.1),
+                    smile=g("clover_smile", 0.6), mouth_open=g("clover_mouth", 0.0), mouth_width=0.8,
+                    brow_tilt=g("clover_brow", 2.0), lower_lid=g("clover_lower_lid", 0.22), blush=1.2)
+    # (her fuzz and skin a little coarser than a hero's: she is 300 px long here, not 900)
+    clover = bee.make_bee(coll, "clover", bee_pose, bee_face, pollen=g("pollen", 0.55), pellets=g("pellets", 0.6),
+                          seed=7, lod=0, location=tuple(top - UP * sc * sink), normal=(0.0, 0.0, 1.0),
+                          heading=tuple(facing), scale=sc, name="Clover", fuzz_density=g("fuzz_density", 2800.0),
+                          fuzz_width=g("fuzz_width", 1.55), cell=g("skin_cell", 0.03),
+                          design={"curl_radius": g("curl_radius", 0.40)})
+    # a little of her yellow dust on the florets she has walked over
+    rng = np.random.default_rng([101, 9])
+    r_out = np.linalg.norm(ball.verts, axis=1)
+    near_top = smoothstep(0.55 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.8 * ball_top)
+    pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 90)), rng, weight=near_top)
+    parts.append(_grains(pts + nrm * 0.03, rng).to_object("hero.pollen", coll, hero,
+                                                          bpy.data.materials["Clover.dust"]))
+    # clover leaves close behind her, inside the focal length (farther back the lens would turn them over): the
+    # green she is seen against. Life size; the lens enlarges them more than it does her
+    back = lens_at + away * g("backdrop", 0.79) * focal
+    leaves = []
+    for i, (dx, dz, deeper, spin, tilt, size) in enumerate((
+            (-17.0, 12.0, 0.0, 20.0, 58.0, 1.0), (15.0, 15.0, 2.0, 140.0, 54.0, 1.1), (0.0, 27.0, 3.0, 260.0, 62.0, 1.15),
+            (-30.0, -6.0, 1.0, 80.0, 52.0, 1.0), (30.0, -4.0, 2.5, 200.0, 56.0, 1.05), (-9.0, -22.0, 0.5, 320.0, 48.0, 0.95),
+            (14.0, -25.0, 1.5, 30.0, 50.0, 1.0), (-32.0, 24.0, 4.0, 170.0, 60.0, 1.2), (33.0, 27.0, 4.5, 290.0, 60.0, 1.2),
+            (0.0, 2.0, 5.0, 110.0, 66.0, 1.3), (-20.0, -34.0, 3.0, 250.0, 50.0, 1.1), (24.0, -38.0, 3.5, 60.0, 50.0, 1.1))):
+        lf = flora.scaled(flora.clover_leaf(np.random.default_rng([101, 20, i]), stalk=1.0, size=3.3 * size), 2.3)
+        middle = lf.verts[lf.verts[:, 2] > lf.verts[:, 2].max() - 1.5].mean(0)
+        lf = Geo(lf.verts - middle, lf.quads, lf.tris, dict(lf.attrs))
+        R = np.stack([rt, fw, UP], 1) @ rot("x", tilt) @ rot("z", spin)          # the leaf's face tipped toward the camera
+        leaves.append(lf.transformed(kit.frame(back + rt * dx + UP * dz + fw * deeper, R)))
+    parts.append(Geo.merge(leaves).to_object("hero.leaves", coll, None, leafy))
+    parts[-1].visible_shadow = False
+    # and behind the leaves the patch itself, out of focus: a shallow bowl of sunlit and shaded greens that shows
+    # its own colour whatever the light, so nothing of the far garden comes through the glass upside down
+    bowl_at = lens_at + away * g("bowl", 0.86) * focal
 
-        def foot(which, side):
-            sx = 1.0 if side == "L" else -1.0
-            x, y = sx * FEET[which][0], FEET[which][1]
-            p = S[:, 0] * x + S[:, 1] * y
-            return ("foot", x, y, _height_on(ball, p[:2]) - ball_top + sink - 0.02)
+    def bowl(u, v):
+        rad, ang = 78.0 * u, 2 * np.pi * v
+        x, z = rad * np.cos(ang), rad * np.sin(ang)
+        return bowl_at + rt * x[..., None] + UP * z[..., None] - away * (0.0026 * rad ** 2)[..., None]
 
-        sip_at = S[:, 1] * -g("sip_ahead", 2.25) + S[:, 0] * g("sip_left", 0.25)      # the floret she is drinking from
-        sip_at = top + sc * (sip_at + UP * (_height_on(ball, sip_at[:2]) - ball_top - 0.10))
-        # her left antenna is lifted up and forward, across the camera's line of sight and a little toward the camera:
-        # the loop at its tip is seen flat on, against the leaves, clear of her wing
-        head_c = top + sc * (-1.38 * S[:, 1] + 1.74 * UP)
-        curl_at = head_c + sc * (UP * g("curl_up", 1.25) + rt * g("curl_right", -1.05) + fw * g("curl_back", -0.35))
-        bee_pose = dict(preset="sip", pitch=g("clover_pitch", -3.0), head_turn=g("clover_head_turn", 16.0),
-                        head_nod=g("clover_head_nod", 8.0), head_tilt=g("clover_head_tilt", -4.0),
-                        wing_raise=g("wing_raise", 34.0), wing_sweep=g("wing_sweep", 48.0), wing_twist=-8.0, wing_droop=3.0,
-                        wings={"hind": (20.0, 66.0, -4.0)}, abdomen_curl=g("abdomen_curl", -6.0), clearance=False,
-                        antenna_fwd=g("antenna_fwd", 10.0), antenna_perk=g("antenna_perk", 12.0),
-                        tongue_target=tuple(sip_at), antenna_target={"L": tuple(curl_at)},
-                        legs={f"{w}.{s}": foot(w, s) for w in ("front", "mid", "hind") for s in ("L", "R")})
-        bee_face = dict(eye_open=g("clover_eye_open", 0.97), eye_size=g("clover_eye_size", 1.1),
-                        smile=g("clover_smile", 0.6), mouth_open=g("clover_mouth", 0.0), mouth_width=0.8,
-                        brow_tilt=g("clover_brow", 2.0), lower_lid=g("clover_lower_lid", 0.22), blush=1.2)
-        # (her fuzz and skin a little coarser than a hero's: she is 300 px long here, not 900)
-        clover = bee.make_bee(coll, "clover", bee_pose, bee_face, pollen=g("pollen", 0.55), pellets=g("pellets", 0.6),
-                              seed=7, lod=0, location=tuple(top - UP * sc * sink), normal=(0.0, 0.0, 1.0),
-                              heading=tuple(facing), scale=sc, name="Clover", fuzz_density=g("fuzz_density", 2800.0),
-                              fuzz_width=g("fuzz_width", 1.55), cell=g("skin_cell", 0.03),
-                              design={"curl_radius": g("curl_radius", 0.40)})
-        # a little of her yellow dust on the florets she has walked over
-        rng = np.random.default_rng([101, 9])
-        r_out = np.linalg.norm(ball.verts, axis=1)
-        near_top = smoothstep(0.55 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.8 * ball_top)
-        pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 90)), rng, weight=near_top)
-        parts.append(_grains(pts + nrm * 0.03, rng).to_object("hero.pollen", coll, hero,
-                                                              bpy.data.materials["Clover.dust"]))
-        # clover leaves close behind her, inside the focal length (farther back the lens would turn them over): the
-        # green she is seen against. Life size; the lens enlarges them more than it does her
-        back = lens_at + away * g("backdrop", 0.79) * focal
-        leaves = []
-        for i, (dx, dz, deeper, spin, tilt, size) in enumerate((
-                (-17.0, 12.0, 0.0, 20.0, 58.0, 1.0), (15.0, 15.0, 2.0, 140.0, 54.0, 1.1), (0.0, 27.0, 3.0, 260.0, 62.0, 1.15),
-                (-30.0, -6.0, 1.0, 80.0, 52.0, 1.0), (30.0, -4.0, 2.5, 200.0, 56.0, 1.05), (-9.0, -22.0, 0.5, 320.0, 48.0, 0.95),
-                (14.0, -25.0, 1.5, 30.0, 50.0, 1.0), (-32.0, 24.0, 4.0, 170.0, 60.0, 1.2), (33.0, 27.0, 4.5, 290.0, 60.0, 1.2),
-                (0.0, 2.0, 5.0, 110.0, 66.0, 1.3), (-20.0, -34.0, 3.0, 250.0, 50.0, 1.1), (24.0, -38.0, 3.5, 60.0, 50.0, 1.1))):
-            lf = flora.scaled(flora.clover_leaf(np.random.default_rng([101, 20, i]), stalk=1.0, size=3.3 * size), 2.3)
-            middle = lf.verts[lf.verts[:, 2] > lf.verts[:, 2].max() - 1.5].mean(0)
-            lf = Geo(lf.verts - middle, lf.quads, lf.tris, dict(lf.attrs))
-            R = np.stack([rt, fw, UP], 1) @ rot("x", tilt) @ rot("z", spin)          # the leaf's face tipped toward the camera
-            leaves.append(lf.transformed(kit.frame(back + rt * dx + UP * dz + fw * deeper, R)))
-        parts.append(Geo.merge(leaves).to_object("hero.leaves", coll, None, leafy))
-        parts[-1].visible_shadow = False
-        # and behind the leaves the patch itself, out of focus: a shallow bowl of sunlit and shaded greens that shows
-        # its own colour whatever the light, so nothing of the far garden comes through the glass upside down
-        bowl_at = lens_at + away * g("bowl", 0.86) * focal
+    dome = kit.grid(40, 97, bowl)
+    q = (dome.verts - bowl_at) @ np.stack([rt, UP], 1)
+    tone = flora.fbm(q[:, 0] / 5.5 + 40.0, q[:, 1] / 5.5 + 40.0, 77, 3)
+    gap = smoothstep(0.52, 0.70, flora.fbm(q[:, 0] / 9.0 + 11.0, q[:, 1] / 9.0 + 7.0, 78, 2))
+    col = flora.blend(flora.blend("#3f7d27", "#86b94a", smoothstep(0.3, 0.7, tone)), "#1f4a16", gap * 0.75)
+    col = col * (0.82 + 0.30 * smoothstep(-40.0, 45.0, q[:, 1]))[:, None] * g("bowl_tone", 1.0)
+    m_bowl, Nb = kit.material("h01.bowl")
+    Nb.output(Nb.new("ShaderNodeEmission", inputs={"Color": Nb.attr("col", "Color"), "Strength": 1.0}).outputs[0])
+    bowl_ob = flora.paint(dome, col).to_object("hero.bowl", coll, None, m_bowl)
+    bowl_ob.visible_shadow = bowl_ob.visible_diffuse = bowl_ob.visible_glossy = False
+    parts.append(bowl_ob)
+    bpy.context.view_layer.update()
+    model = [o for o in parts + list(clover.children_recursive) if o.type in {"MESH", "CURVES"}]
+    shading.rescale_materials(list(clover.children_recursive) + [bpy.data.objects["hero.pollen"]], sc)   # her dust too
+    # the white glint in each eye, painted on (she is seen through the glass: "the camera" is the lens)
+    model += _glints(bee.eye_objects(clover), lambda out: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
+                                                            0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
+                     g("glint_size", 0.17), 0.02, _mat_glint(g("glint", 3.0)))
+    _only_through_glass(model)
+    _key.update({"Clover": clover})
+    # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
+    behind, far = g("behind", 0.66), float(np.linalg.norm(lens_at - eye))
+    STATS["clover_ppu"] = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
 
-        def bowl(u, v):
-            rad, ang = 78.0 * u, 2 * np.pi * v
-            x, z = rad * np.cos(ang), rad * np.sin(ang)
-            return bowl_at + rt * x[..., None] + UP * z[..., None] - away * (0.0026 * rad ** 2)[..., None]
 
-        dome = kit.grid(40, 97, bowl)
-        q = (dome.verts - bowl_at) @ np.stack([rt, UP], 1)
-        tone = flora.fbm(q[:, 0] / 5.5 + 40.0, q[:, 1] / 5.5 + 40.0, 77, 3)
-        gap = smoothstep(0.52, 0.70, flora.fbm(q[:, 0] / 9.0 + 11.0, q[:, 1] / 9.0 + 7.0, 78, 2))
-        col = flora.blend(flora.blend("#3f7d27", "#86b94a", smoothstep(0.3, 0.7, tone)), "#1f4a16", gap * 0.75)
-        col = col * (0.82 + 0.30 * smoothstep(-40.0, 45.0, q[:, 1]))[:, None] * g("bowl_tone", 1.0)
-        m_bowl, Nb = kit.material("h01.bowl")
-        Nb.output(Nb.new("ShaderNodeEmission", inputs={"Color": Nb.attr("col", "Color"), "Strength": 1.0}).outputs[0])
-        bowl_ob = flora.paint(dome, col).to_object("hero.bowl", coll, None, m_bowl)
-        bowl_ob.visible_shadow = bowl_ob.visible_diffuse = bowl_ob.visible_glossy = False
-        parts.append(bowl_ob)
-        bpy.context.view_layer.update()
-        model = [o for o in parts + list(clover.children_recursive) if o.type in {"MESH", "CURVES"}]
-        _rescale_materials(list(clover.children_recursive), sc)
-        # the white glint in each eye, painted on (she is seen through the glass: "the camera" is the lens)
-        model += _glints(bee.eye_objects(clover), lambda out: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
-                                                                0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
-                         g("glint_size", 0.17), 0.02, _mat_glint(g("glint", 3.0)))
-        _only_through_glass(model)
-        _key.update({"Clover": clover})
-        # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
-        behind, far = g("behind", 0.66), float(np.linalg.norm(lens_at - eye))
-        STATS["clover_ppu"] = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
-
-    _mem(g, "the model")
-
-    # ---- the garden: the clover patch round him, the bed behind, the tree's foot at the far-left edge
+def _garden(g, p):
+    """The garden: the clover patch round him, the bed behind, the tree's foot at the far-left edge. Test aid:
+    --set without=lawn+clover leaves parts of the garden out (make_garden's parts), to see what each costs."""
+    st, eye = p.st, p.st.eye
+    W, H = SIZE
     lean = g("tree_lean", 8.0)
-    if only not in ("rafi", "hero"):
-        tree_depth, hole_z = g("tree_depth", 1000.0), g("hole_height", 280.0)
-        hole_r, trunk_r = g("hole_radius", 13.0), g("trunk_radius", 150.0)
-        axis = st.point(g("tree_axis_x", -365.0), 0.0, tree_depth)                    # the trunk's axis at the hole's height
-        foot = np.array([axis[0] + hole_z * (0.07 + math.tan(math.radians(lean))), axis[1], 0.0])
-        to_cam = unit(np.array([eye[0] - foot[0], eye[1] - foot[1], 0.0]))
-        faces = foot + rot("z", g("hole_turn", 52.0)) @ to_cam * 1000.0             # the hole looks to the camera's right
-        bed_at = st.on_ground(g("bed_x", 2250.0), g("bed_depth", 1900.0))
-        bath_at = st.on_ground(g("bath_x", 2930.0), g("bath_depth", 3300.0))
-        layout = dataclasses.replace(
-            garden.Layout(), tree=(float(foot[0]), float(foot[1])), tree_faces=(float(faces[0]), float(faces[1])),
-            clover_patch=(float(eye[0] + 150.0), float(eye[1] + 1500.0), g("patch_radius", 1500.0)),
-            bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1250.0), g("bed_width", 420.0), g("bed_turn", 6.0)),
-            birdbath=(float(bath_at[0]), float(bath_at[1])))
-        view = garden.View(eye, eye + np.array([0.0, 100.0, 0.0]), lens=st.lens, aspect=W / H, shift_y=st.shift_y)
-        # full-detail flowers at exact places (pixel column, distance from the camera): dandelions in the lawn, and at
-        # the right edge a pot marigold, a borage and Spanish lavender standing nearer than their bed
-        heroes = [dict(kind=kind, at=tuple(st.on_ground(px, d)[:2]), height=h, yaw=yaw, facing=facing, clear=clear)
-                  for kind, px, d, h, yaw, facing, clear in HEROES]
-        include = [k for k in ("ground", "lawn", "clover", "bed", "flowers", "hedge", "birdbath", "tree")
-                   if k not in str(g("without", "")).split("+")]                    # test aid: without=lawn+clover
-        # the tree: a tall trunk (its fork above the frame) with a stub of a crown and no sprays, since none of the
-        # crown is ever seen; the bark meshed finely enough for its plates to show at this distance
-        gd = garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=layout,
-                                heroes=heroes, density=g("density", 1.0), near=0.0, include=include,
-                                tree=dict(detail=(0.7, 70.0, g("bark_step", 2.5)), trunk_radius=trunk_r,
-                                          trunk_height=g("trunk_height", 900.0), height=g("tree_height", 1100.0),
-                                          spread=g("tree_spread", 300.0), entrance_height=hole_z,
-                                          entrance_radius=hole_r, petal_fall=0.0, canopy=0.0))
-        if gd.tree is not None:
-            bpy.context.view_layer.update()
-            # an old tree leans: tip it a little more, away from the picture, so its trunk leaves the words band
-            T = kit.frame(foot) @ kit.frame((0.0, 0.0, 0.0), rot("y", -lean)) @ kit.frame(-foot)
-            gd.tree.root.matrix_world = kit.to_matrix(T @ np.array(gd.tree.root.matrix_world))
-            bpy.context.view_layer.update()
-            E = T @ gd.tree.entrance_matrix
-            ring = [apply(E, np.array([hole_r * math.cos(t), hole_r * math.sin(t), 0.0]))
-                    for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
-            _key["the entrance"] = _proxy("key.entrance", ring)
-            STATS["entrance"] = st.pixel(E[:3, 3])[0].round().tolist()
-            if g("tree_lift", 0.12) > 0.0:
-                light.shade_lift(gd.tree.wood, g("tree_lift", 0.12))                # the bark reads at this distance
+    tree_depth, hole_z = g("tree_depth", 1000.0), g("hole_height", 280.0)
+    hole_r, trunk_r = g("hole_radius", 13.0), g("trunk_radius", 150.0)
+    axis = st.point(g("tree_axis_x", -365.0), 0.0, tree_depth)                    # the trunk's axis at the hole's height
+    foot = np.array([axis[0] + hole_z * (0.07 + math.tan(math.radians(lean))), axis[1], 0.0])
+    to_cam = unit(np.array([eye[0] - foot[0], eye[1] - foot[1], 0.0]))
+    faces = foot + rot("z", g("hole_turn", 52.0)) @ to_cam * 1000.0             # the hole looks to the camera's right
+    bed_at = st.on_ground(g("bed_x", 2250.0), g("bed_depth", 1900.0))
+    bath_at = st.on_ground(g("bath_x", 2930.0), g("bath_depth", 3300.0))
+    layout = dataclasses.replace(
+        garden.Layout(), tree=(float(foot[0]), float(foot[1])), tree_faces=(float(faces[0]), float(faces[1])),
+        clover_patch=(float(eye[0] + 150.0), float(eye[1] + 1500.0), g("patch_radius", 1500.0)),
+        bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1250.0), g("bed_width", 420.0), g("bed_turn", 6.0)),
+        birdbath=(float(bath_at[0]), float(bath_at[1])))
+    view = garden.View(eye, eye + np.array([0.0, 100.0, 0.0]), lens=st.lens, aspect=W / H, shift_y=st.shift_y)
+    # full-detail flowers at exact places (pixel column, distance from the camera): dandelions in the lawn, and at
+    # the right edge a pot marigold, a borage and Spanish lavender standing nearer than their bed
+    heroes = [dict(kind=kind, at=tuple(st.on_ground(px, d)[:2]), height=h, yaw=yaw, facing=facing, clear=clear)
+              for kind, px, d, h, yaw, facing, clear in HEROES]
+    include = [k for k in ("ground", "lawn", "clover", "bed", "flowers", "hedge", "birdbath", "tree")
+               if k not in str(g("without", "")).split("+")]                    # test aid: without=lawn+clover
+    # the tree: a tall trunk (its fork above the frame) with a stub of a crown and no sprays, since none of the
+    # crown is ever seen; the bark meshed finely enough for its plates to show at this distance
+    gd = garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=layout,
+                            heroes=heroes, density=g("density", 1.0), near=0.0, include=include,
+                            tree=dict(detail=(0.7, 70.0, g("bark_step", 2.5)), trunk_radius=trunk_r,
+                                      trunk_height=g("trunk_height", 900.0), height=g("tree_height", 1100.0),
+                                      spread=g("tree_spread", 300.0), entrance_height=hole_z,
+                                      entrance_radius=hole_r, petal_fall=0.0, canopy=0.0))
+    if gd.tree is not None:
+        bpy.context.view_layer.update()
+        # an old tree leans: tip it a little more, away from the picture, so its trunk leaves the words band
+        T = kit.frame(foot) @ kit.frame((0.0, 0.0, 0.0), rot("y", -lean)) @ kit.frame(-foot)
+        gd.tree.root.matrix_world = kit.to_matrix(T @ np.array(gd.tree.root.matrix_world))
+        bpy.context.view_layer.update()
+        E = T @ gd.tree.entrance_matrix
+        ring = [apply(E, np.array([hole_r * math.cos(t), hole_r * math.sin(t), 0.0]))
+                for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
+        _key["the entrance"] = _proxy("key.entrance", ring)
+        STATS["entrance"] = st.pixel(E[:3, 3])[0].round().tolist()
+        if g("tree_lift", 0.12) > 0.0:
+            light.shade_lift(gd.tree.wood, g("tree_lift", 0.12))                # the bark reads at this distance
+
+
+def _front(g, p):
+    """Clover in the foreground along the bottom edge, on longer stalks than the lawn's (their feet out of frame)."""
+    coll, st = bpy.context.scene.collection, p.st
+    rng = np.random.default_rng([101, 30])
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
+    heads, greens = [], []
+    for px, py, depth in FRONT_HEADS:
+        c = st.point(px, py, depth)
+        hd = flora.scaled(flora.clover_head(rng, stalk=c[2] / 1.3, radius=3.6), 1.3)
+        hd = hd.transformed(kit.frame((0.0, 0.0, 0.0), rot("z", rng.uniform(0, 360))))
+        heads.append(hd.transformed(kit.frame(c - hd.verts[hd.verts[:, 2] > hd.verts[:, 2].max() - 6.0].mean(0))))
+        for _ in range(5):                                                      # its leaves, lower, spread about it
+            h = c[2] - rng.uniform(8.0, 30.0)
+            lf = flora.scaled(flora.clover_leaf(rng, stalk=h / 2.3), 2.3)
+            at = np.array([c[0] + rng.uniform(-26.0, 26.0), c[1] + rng.uniform(-30.0, 30.0), 0.0])
+            greens.append(lf.transformed(kit.frame(at, rot("z", rng.uniform(0, 360)))))
+    Geo.merge(heads).to_object("front.clover", coll, None, petal)
+    Geo.merge(greens).to_object("front.leaves", coll, None, leafy)
+
+
+def build(params):
+    _key.clear()
+    g = params.get
+    on = {stage: bool(int(g(stage, 1))) for stage in STAGES}
+    st, pose, gl = stage(g)
+    print("stage:", STATS, flush=True)
+    _light(g, st)
+    cam = st.camera(clip=(5.0, 200000.0))
+    p = _Page(st, pose, gl)
+    if on["rafi"]:
+        _rafi(g, p)
+    elif on["model"]:
+        _glass_alone(g, p)
     else:
+        p.lens_at = np.array(STATS["lens_world"])
+    p.away = unit(p.lens_at - st.eye)
+    _mem(g, "Rafi")
+    if on["model"]:
+        _model(g, p)
+    _mem(g, "the model")
+    if on["garden"]:
+        _garden(g, p)
+    else:                                                                           # a plain lawn under whoever is there
         kit.grid(2, 2, lambda u, v: np.stack([(u - 0.5) * 6e4, (v - 0.5) * 6e4, np.zeros_like(u)], -1)).to_object(
             "ground", material=kit.mat_soft("ground", "#5c7a3a", rough=0.95, spec=0.05))
-
     _mem(g, "the garden")
-
-    # ---- clover in the foreground along the bottom edge, on longer stalks than the lawn's (their feet out of frame)
-    if only not in ("rafi", "hero"):
-        rng = np.random.default_rng([101, 30])
-        petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
-        heads, greens = [], []
-        for px, py, depth in FRONT_HEADS:
-            c = st.point(px, py, depth)
-            hd = flora.scaled(flora.clover_head(rng, stalk=c[2] / 1.3, radius=3.6), 1.3)
-            hd = hd.transformed(kit.frame((0.0, 0.0, 0.0), rot("z", rng.uniform(0, 360))))
-            heads.append(hd.transformed(kit.frame(c - hd.verts[hd.verts[:, 2] > hd.verts[:, 2].max() - 6.0].mean(0))))
-            for _ in range(5):                                                      # its leaves, lower, spread about it
-                h = c[2] - rng.uniform(8.0, 30.0)
-                lf = flora.scaled(flora.clover_leaf(rng, stalk=h / 2.3), 2.3)
-                at = np.array([c[0] + rng.uniform(-26.0, 26.0), c[1] + rng.uniform(-30.0, 30.0), 0.0])
-                greens.append(lf.transformed(kit.frame(at, rot("z", rng.uniform(0, 360)))))
-        Geo.merge(heads).to_object("front.clover", coll, None, petal)
-        Geo.merge(greens).to_object("front.leaves", coll, None, leafy)
+    if on["front"]:
+        _front(g, p)
 
     _camera_light_only()
     _camera_light_only([m for m in (bpy.data.materials.get("h01.bowl"), bpy.data.materials.get("h01.glint")) if m])

@@ -22,6 +22,11 @@ The handle leaves the picture at the right edge before his hand. The words band 
 of them at their true size close under the lens, far out of focus, in the shade of a dandelion that stands beside
 them out of the picture. Every number below can be overridden for a test with --set name=value; pixel positions are
 on the 3200 x 1600 canvas.
+
+build() sets the camera and the light, then runs the stages in order: _eye (first: meshing his head is the build's
+largest passing need for memory), _garden, _clover (her flower and her, and the focus on her eyes), _giant, _middle
+(the middle distance) and _carpet (the words band). --set <stage>=0 leaves a stage out (STAGES); with _clover left
+out the focus stays on her plane and the middle distance's heads are all the plain kind.
 """
 import dataclasses
 import math
@@ -30,7 +35,7 @@ import bpy
 import numpy as np
 
 from storybook3d import core as kit
-from storybook3d import frame, light
+from storybook3d import frame, light, shading
 from storybook3d.cast import bee, child, eyes, props
 from storybook3d.core import Geo, apply, lin3, rot, smoothstep, unit
 from storybook3d.sets import flora, garden
@@ -40,6 +45,7 @@ SAMPLES = 64
 ADAPTIVE_THRESHOLD = 0.01
 WORDS = "bottom"
 SPREAD = True
+STAGES = ("eye", "garden", "clover", "giant", "middle", "carpet")
 UP = np.array([0.0, 0.0, 1.0])
 _key = {}
 
@@ -82,23 +88,6 @@ def _pixels(cam, px, py, depth):
     y = (SIZE[1] / 2 - np.asarray(py, np.float64)) / (SIZE[0] / 2) * t
     d = f + r * x[..., None] + u * y[..., None]
     return o + d * np.asarray(depth, np.float64)[..., None]
-
-
-def _rescale_materials(objects, k):
-    """Materials keep some lengths in scene units (how far light travels under the skin, how deep a bump is). On a
-    figure built at full size and shown in miniature those are multiplied by its scale."""
-    done = []
-    for ob in objects:
-        for slot in ob.material_slots:
-            m = slot.material
-            if m is None or m.name in done:
-                continue
-            done.append(m.name)
-            for n in m.node_tree.nodes:
-                if n.type == "BUMP":
-                    n.inputs["Distance"].default_value *= k
-                elif n.type == "BSDF_PRINCIPLED" and not n.inputs["Subsurface Scale"].is_linked:
-                    n.inputs["Subsurface Scale"].default_value *= k
 
 
 def _no_subsurface(objects):
@@ -325,7 +314,7 @@ def _clover_ball(seed, radius=4.2, count=190, hood=True):
     ones drooping and blushed, the crown's young ones short, tight and a little green. Returns the Geo (with
     'col')."""
     rng = np.random.default_rng([707, seed])
-    dirs = flora.fib_sphere(count)
+    dirs = kit.fib_sphere(count)
     dirs = dirs[dirs[:, 2] > -0.62]
     white, cream, green = lin3("#fffaf0"), lin3("#e9edc4"), lin3("#b9d184")
     geos = []
@@ -420,117 +409,125 @@ def _leaf(seed):
 # ------------------------------------------------------------------------------------------------- the picture
 
 
-def build(params):
-    g = params.get
-    coll = bpy.context.scene.collection
-    W, H = SIZE
+@dataclasses.dataclass
+class _Shot:
+    """What the stages share: the camera and the numbers it was set from, read once (build), and what a stage
+    built that a later one uses."""
+    cam: object                  # the camera
+    eye: np.ndarray              # where it was put
+    target: np.ndarray           # and what it was aimed at
+    lens: float                  # mm
+    heading: float               # the compass bearing it looks along, in radians
+    fwd: np.ndarray              # level, along that bearing
+    right: np.ndarray
+    tan: float                   # the canvas's half width at depth 1
+    basis: tuple                 # frame.basis(cam): position, forward, right and up, as built
+    d_c: float                   # Clover's depth: the plane of focus
+    glow: object                 # the painted catchlights' white
+    side: str                    # the eye Rafi holds the glass to
+    gaze: tuple                  # where he looks (child.make_child's gaze), the same for both of him
+    glass: object = None         # the glass (_eye)
 
-    # ---- camera: level with the top of Clover's flower, the horizon's row sets its tilt
-    lens = g("lens", 42.0)
-    heading = math.radians(g("heading", 74.0))                                      # compass bearing it looks along
-    fwd = np.array([math.sin(heading), math.cos(heading), 0.0])
-    right = np.array([fwd[1], -fwd[0], 0.0])
-    eye = np.array([g("cam_x", -420.0), g("cam_y", 180.0), g("cam_z", 38.8)])
-    tan = 18.0 / lens
-    pitch = math.atan((g("horizon", 850.0) - H / 2) / (W / 2) * tan)
-    target = eye + fwd * 100.0 + UP * 100.0 * math.tan(pitch)
-    cam = kit.camera("camera", tuple(eye), tuple(target), lens=lens, clip=(0.5, 200000.0))
-    bpy.context.view_layer.update()
-    cam_pos, cam_f, cam_r, cam_u = frame.basis(cam)
-    at = lambda px, py, depth: frame.to_world(px, py, depth, cam, SIZE)
+    def at(self, px, py, depth):
+        """The world point `depth` in front of the camera on canvas pixel (px, py)."""
+        return frame.to_world(px, py, depth, self.cam, SIZE)
 
-    # ---- light: late morning, the sun ahead and to the right, so it reaches Clover's face over the giant's shoulder
+
+def _light(g, heading):
+    """The light: late morning, the sun ahead and to the right, so it reaches Clover's face over the giant's shoulder, and the render's
+    settings. Not a stage: every stage is lit by it."""
     light.outdoor(g("time", "late_morning"), sun_azimuth=math.degrees(heading) + g("sun_off", 60.0),
                   sun_elevation=g("sun_elevation", 46.0), cloud_band=(g("cloud_lo", 5.0), g("cloud_hi", 26.0)),
                   cloud_seed=g("cloud_seed", 3), exposure=g("exposure", None))      # None: the preset's own
     kit.cycles_quality(diffuse=3, glossy=4, transmission=8, transparent=24, clamp_indirect=5.0)
     bpy.context.scene.cycles.debug_use_compact_bvh = bool(g("compact", 1))          # about 100 MB less at full size
-    d_c = frame.depth_for(1.0, g("ppu", 130.0), cam, SIZE)                          # Clover's size: pixels per unit
-    glow = eyes.material(g("sparkle", 3.0))                                         # the painted catchlights' white
-    side = "R"                                                                      # the eye he holds the glass to
 
-    def the_eye():
-        # ---- the eye: Rafi's head and glass in miniature, seen only through the lens
-        e2l, focal = g("eye_to_lens", 50.0), g("focal_length", 100.0)                   # in his own units
-        gaze = (f"eye_{side}", (g("gaze_x", -80.0), g("gaze_y", -30.0), 260.0))         # across and down, toward Clover
-        rafi = child.make_child(coll, "summer", dict(gaze=gaze, head_follow=0.0),
-                                dict(eye_open=g("rafi_eye_open", 0.92), lower_lid=g("rafi_lower_lid", 0.38),
-                                     brow_raise=g("rafi_brow", 0.3), brow_inner=0.3, smile=0.5, pupil=g("rafi_pupil", 0.46)),
-                                lod=g("rafi_lod", 2), name="Rafi", hair=False)
-        for ob in [o for o in rafi.children_recursive if any(k in o.name for k in (".arm.", ".body", ".tee", ".shorts", ".boot"))]:
-            data = ob.data
-            bpy.data.objects.remove(ob)
-            bpy.data.meshes.remove(data)
-        # his eye mirrors nothing: an eye this size full of sky and meadow goes milky. The dome over it only bends,
-        # the film of tear is taken off, and the sparkle is painted on
-        dome = _mat_clear_dome("h07.cornea", 1.376)
-        rig = child.rig_of(rafi)
-        for nm, blocks in (("Rafi.lashes", bpy.data.hair_curves), ("Rafi.lashline", bpy.data.meshes)):    # the kit's: see above
-            data = bpy.data.objects[nm].data
-            bpy.data.objects.remove(bpy.data.objects[nm])
-            blocks.remove(data)
-        skin_below = _round_the_lids(bpy.data.objects["Rafi.head"], rig, side)
-        _lash_line(rig, side, kit.mat_attr_soft("h07.lash line", rough=0.6, spec=0.0), rafi, "Rafi.lash line")
-        _lashes(rig, side, skin_below, np.random.default_rng([707, 21]), kit.mat_soft("h07.lash", "#140d0a", rough=0.6, spec=0.0),
-                rafi, "Rafi.lashes.fine", length=g("lash", 3.4))
-        _grey_the_white(bpy.data.materials["Rafi.eye"], np.array([0.47, 0.44, 0.41]) * g("white", 1.0))
-        for sd in ("L", "R"):
-            bpy.data.objects.remove(bpy.data.objects[f"Rafi.tear.{sd}"])
-            cornea = bpy.data.objects[f"Rafi.cornea.{sd}"]
-            cornea.data.materials[0] = dome
-            eyes.spot(cornea, _clock(15.0, 135.0), g("sparkle_size", 3.2), glow, f"Rafi.sparkle.{sd}", 0.16)
-            eyes.spot(cornea, _clock(13.0, -52.0), 0.42 * g("sparkle_size", 3.2), glow, f"Rafi.sparkle.small.{sd}", 0.16)
-        him = list(rafi.children_recursive)
-        E = child.frame_matrix(rafi, f"eye_{side}")                                     # his own space: the root is at the origin
-        e, axis = E[:3, 3].copy(), unit(E[:3, 2])
-        head_up = unit(child.frame_matrix(rafi, "head")[:3, 2])
-        Ra = _axes(axis, head_up)                                                       # x his left, y up, z out along his sight
-        A = kit.frame(e + axis * e2l + Ra[:, 0] * g("lens_dx", -3.0) + Ra[:, 1] * g("lens_dy", -6.0), Ra)   # the lens
-        slope = math.radians(g("handle_slope", 28.0))                                   # the handle runs down to the right
-        Yg = A[:3, :3] @ np.array([-math.cos(slope), math.sin(slope), 0.0])
-        Zg = A[:3, 2]
-        lens_units = g("lens_units", props.GLASS_LENS_R)                                # the glass's size beside his head
-        sz = lens_units / props.GLASS_LENS_R
-        reach = props.GLASS_HANDLE_L * sz / 2 + props.GLASS_NECK + props.GLASS_RIM + lens_units
-        G = kit.frame(A[:3, 3] - Yg * reach, np.stack([np.cross(Yg, Zg), Yg, Zg], 1))
-        glass = props.magnifying_glass(coll, lens_radius=lens_units, focal_length=focal, handle_length=props.GLASS_HANDLE_L * sz,
-                                       handle_radius=props.GLASS_HANDLE_R * sz, name="glass", matrix=G, parent=rafi,
-                                       ior=1.5)
-        props.lens_object(glass).data.materials[0] = _mat_lens("h07.lens", 1.5, lens_units)
-        d_l = d_c * g("lens_depth", 0.87)
-        lens_at = at(g("lens_x", 2400.0), g("lens_y", 520.0), d_l)
-        k = frame.size_at(d_l, g("lens_r", 400.0), cam, SIZE) / lens_units
-        # the camera sits a little to the picture's right of his line of sight and below it: he looks past us, at her
-        off = rot("y", g("view_yaw", 8.0)) @ rot("x", g("view_pitch", 6.0)) @ rot("z", g("view_roll", 4.0))
-        Rw = _axes(cam_pos - lens_at) @ off.T
-        Mr = kit.frame(lens_at, Rw * k) @ np.linalg.inv(A)
-        rafi.matrix_world = kit.to_matrix(Mr)
-        _rescale_materials(him + list(glass.children_recursive), k)
-        _no_subsurface(him)
-        _seen_by(him, camera=False, through_glass=True, shadow=True)
-        for ob in list(glass.children_recursive) + [o for o in him if ".sparkle" in o.name]:
-            ob.visible_shadow = False
-        # his face is in its own shade (the sun is behind him). The light that models the eye comes from in front, a
-        # little above his line of sight: from below, the eyeball throws a hard shadow up onto the lid
-        eye_w, axis_w, up_w = apply(Mr, e), unit(Mr[:3, :3] @ axis), unit(Mr[:3, :3] @ head_up)
-        above = math.radians(g("light_above", 6.0))
-        toward = unit(axis_w * math.cos(above) + up_w * math.sin(above))
-        light.lamp("Rafi.eye light", eye_w + toward * g("light_reach", 10.0), eye_w, (1.0, 0.93, 0.80), size=g("light_size", 7.0),
-                   sun=g("eye_light", 1.8), spread=60.0, glossy=False, specular=0.0)
-        # a tent round his eye. Light that reaches his face by bouncing comes mostly off the sunlit lawn and leaves, and
-        # in the shade of his lids that green on his skin reads olive. A ball that only bounced rays meet (no camera, no
-        # glass, no shadow) gives them an even light instead, a little cool like open sky, so that with the warm lamp his
-        # skin keeps its own colour; the lamp, the sun and the sky's direct light pass straight through it.
-        tent = kit.uv_sphere(g("tent_radius", 6.0), 32, 16).to_object(
-            "Rafi.tent", coll, None, _mat_glow("h07.tent", (0.72, 0.84, 1.0, 1.0), g("tent", 0.5)), matrix=kit.frame(eye_w))
-        tent.visible_camera = tent.visible_transmission = tent.visible_glossy = tent.visible_shadow = False
-        return glass, gaze
 
-    # the eye is built first: meshing his head is the build's largest passing need for memory, and it is smallest
-    # while nothing else has been built
-    glass, gaze = the_eye()
+def _eye(g, s):
+    """The eye: Rafi's head and glass in miniature, seen only through the lens. Built first: meshing his head is the
+    build's largest passing need for memory, and it is smallest while nothing else has been built."""
+    coll, side, d_c, at, cam, gaze, glow = bpy.context.scene.collection, s.side, s.d_c, s.at, s.cam, s.gaze, s.glow
+    cam_pos = s.basis[0]
+    e2l, focal = g("eye_to_lens", 50.0), g("focal_length", 100.0)                   # in his own units
+    rafi = child.make_child(coll, "summer", dict(gaze=gaze, head_follow=0.0),
+                            dict(eye_open=g("rafi_eye_open", 0.92), lower_lid=g("rafi_lower_lid", 0.38),
+                                 brow_raise=g("rafi_brow", 0.3), brow_inner=0.3, smile=0.5, pupil=g("rafi_pupil", 0.46)),
+                            lod=g("rafi_lod", 2), name="Rafi", hair=False)
+    for ob in [o for o in rafi.children_recursive if any(k in o.name for k in (".arm.", ".body", ".tee", ".shorts", ".boot"))]:
+        data = ob.data
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(data)
+    # his eye mirrors nothing: an eye this size full of sky and meadow goes milky. The dome over it only bends,
+    # the film of tear is taken off, and the sparkle is painted on
+    dome = _mat_clear_dome("h07.cornea", 1.376)
+    rig = child.rig_of(rafi)
+    for nm, blocks in (("Rafi.lashes", bpy.data.hair_curves), ("Rafi.lashline", bpy.data.meshes)):    # the kit's: see above
+        data = bpy.data.objects[nm].data
+        bpy.data.objects.remove(bpy.data.objects[nm])
+        blocks.remove(data)
+    skin_below = _round_the_lids(bpy.data.objects["Rafi.head"], rig, side)
+    _lash_line(rig, side, kit.mat_attr_soft("h07.lash line", rough=0.6, spec=0.0), rafi, "Rafi.lash line")
+    _lashes(rig, side, skin_below, np.random.default_rng([707, 21]), kit.mat_soft("h07.lash", "#140d0a", rough=0.6, spec=0.0),
+            rafi, "Rafi.lashes.fine", length=g("lash", 3.4))
+    _grey_the_white(bpy.data.materials["Rafi.eye"], np.array([0.47, 0.44, 0.41]) * g("white", 1.0))
+    for sd in ("L", "R"):
+        bpy.data.objects.remove(bpy.data.objects[f"Rafi.tear.{sd}"])
+        cornea = bpy.data.objects[f"Rafi.cornea.{sd}"]
+        cornea.data.materials[0] = dome
+        eyes.spot(cornea, _clock(15.0, 135.0), g("sparkle_size", 3.2), glow, f"Rafi.sparkle.{sd}", 0.16)
+        eyes.spot(cornea, _clock(13.0, -52.0), 0.42 * g("sparkle_size", 3.2), glow, f"Rafi.sparkle.small.{sd}", 0.16)
+    him = list(rafi.children_recursive)
+    E = child.frame_matrix(rafi, f"eye_{side}")                                     # his own space: the root is at the origin
+    e, axis = E[:3, 3].copy(), unit(E[:3, 2])
+    head_up = unit(child.frame_matrix(rafi, "head")[:3, 2])
+    Ra = _axes(axis, head_up)                                                       # x his left, y up, z out along his sight
+    A = kit.frame(e + axis * e2l + Ra[:, 0] * g("lens_dx", -3.0) + Ra[:, 1] * g("lens_dy", -6.0), Ra)   # the lens
+    slope = math.radians(g("handle_slope", 28.0))                                   # the handle runs down to the right
+    Yg = A[:3, :3] @ np.array([-math.cos(slope), math.sin(slope), 0.0])
+    Zg = A[:3, 2]
+    lens_units = g("lens_units", props.GLASS_LENS_R)                                # the glass's size beside his head
+    sz = lens_units / props.GLASS_LENS_R
+    reach = props.GLASS_HANDLE_L * sz / 2 + props.GLASS_NECK + props.GLASS_RIM + lens_units
+    G = kit.frame(A[:3, 3] - Yg * reach, np.stack([np.cross(Yg, Zg), Yg, Zg], 1))
+    glass = props.magnifying_glass(coll, lens_radius=lens_units, focal_length=focal, handle_length=props.GLASS_HANDLE_L * sz,
+                                   handle_radius=props.GLASS_HANDLE_R * sz, name="glass", matrix=G, parent=rafi,
+                                   ior=1.5)
+    props.lens_object(glass).data.materials[0] = _mat_lens("h07.lens", 1.5, lens_units)
+    d_l = d_c * g("lens_depth", 0.87)
+    lens_at = at(g("lens_x", 2400.0), g("lens_y", 520.0), d_l)
+    k = frame.size_at(d_l, g("lens_r", 400.0), cam, SIZE) / lens_units
+    # the camera sits a little to the picture's right of his line of sight and below it: he looks past us, at her
+    off = rot("y", g("view_yaw", 8.0)) @ rot("x", g("view_pitch", 6.0)) @ rot("z", g("view_roll", 4.0))
+    Rw = _axes(cam_pos - lens_at) @ off.T
+    Mr = kit.frame(lens_at, Rw * k) @ np.linalg.inv(A)
+    rafi.matrix_world = kit.to_matrix(Mr)
+    shading.rescale_materials(him + list(glass.children_recursive), k)
+    _no_subsurface(him)
+    _seen_by(him, camera=False, through_glass=True, shadow=True)
+    for ob in list(glass.children_recursive) + [o for o in him if ".sparkle" in o.name]:
+        ob.visible_shadow = False
+    # his face is in its own shade (the sun is behind him). The light that models the eye comes from in front, a
+    # little above his line of sight: from below, the eyeball throws a hard shadow up onto the lid
+    eye_w, axis_w, up_w = apply(Mr, e), unit(Mr[:3, :3] @ axis), unit(Mr[:3, :3] @ head_up)
+    above = math.radians(g("light_above", 6.0))
+    toward = unit(axis_w * math.cos(above) + up_w * math.sin(above))
+    light.lamp("Rafi.eye light", eye_w + toward * g("light_reach", 10.0), eye_w, (1.0, 0.93, 0.80), size=g("light_size", 7.0),
+               sun=g("eye_light", 1.8), spread=60.0, glossy=False, specular=0.0)
+    # a tent round his eye. Light that reaches his face by bouncing comes mostly off the sunlit lawn and leaves, and
+    # in the shade of his lids that green on his skin reads olive. A ball that only bounced rays meet (no camera, no
+    # glass, no shadow) gives them an even light instead, a little cool like open sky, so that with the warm lamp his
+    # skin keeps its own colour; the lamp, the sun and the sky's direct light pass straight through it.
+    tent = kit.uv_sphere(g("tent_radius", 6.0), 32, 16).to_object(
+        "Rafi.tent", coll, None, _mat_glow("h07.tent", (0.72, 0.84, 1.0, 1.0), g("tent", 0.5)), matrix=kit.frame(eye_w))
+    tent.visible_camera = tent.visible_transmission = tent.visible_glossy = tent.visible_shadow = False
+    s.glass = glass
+    _key.update({"lens": props.lens_object(glass), "Rafi's eye": bpy.data.objects[f"Rafi.cornea.{side}"]})
 
-    # ---- the garden behind: the clover patch running away from her, the flower bed far off, the hedge, the sky
+
+def _garden(g, s):
+    """The garden behind: the clover patch running away from her, the flower bed far off, the hedge, the sky."""
+    eye, fwd, right, target, lens, heading = s.eye, s.fwd, s.right, s.target, s.lens, s.heading
+    W, H = SIZE
     ground_at = lambda ahead, side: tuple(float(v) for v in (eye + fwd * ahead + right * side)[:2])
     layout = dataclasses.replace(
         garden.Layout(), clover_patch=(*ground_at(900.0, 0.0), 1500.0),
@@ -539,9 +536,16 @@ def build(params):
     garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=layout,
                        clear=[(*ground_at(100.0, 0.0), g("clear", 260.0))], density=g("density", 1.0),
                        near=g("near", 520.0), include=("ground", "lawn", "clover", "bed", "flowers", "hedge"))
-    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
 
-    # ---- Clover's flower head, its top on her pixel in the plane of focus
+
+def _clover(g, s):
+    """Clover's flower head, its top on her pixel in the plane of focus, and Clover on it: turned from profile toward
+    the camera, looking up and across at the eye. The lens is focused on her eyes."""
+    coll, at, d_c, cam, fwd, right, tan, glow = (bpy.context.scene.collection, s.at, s.d_c, s.cam, s.fwd, s.right,
+                                                 s.tan, s.glow)
+    cam_pos, cam_f, cam_r, cam_u = s.basis
+    W, H = SIZE
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     radius = g("head_radius", 4.2)
     ball = _clover_ball(1, radius, hood=bool(g("hood", 1)))
     ball_top = float(ball.verts[:, 2].max())
@@ -551,7 +555,6 @@ def build(params):
     ball.to_object("hero.clover.flower", coll, hero, petal)
     _stalk(centre[2]).to_object("hero.clover.green", coll, hero, leafy)
 
-    # ---- Clover: turned from profile toward the camera, looking up and across at the eye
     turn = math.radians(g("clover_turn", 28.0))
     facing = right * math.cos(turn) - fwd * math.sin(turn)
     S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, facing)                             # her left, her back, up
@@ -607,35 +610,46 @@ def build(params):
         lo = unit(0.9 * out + 0.6 * see - 0.55 * cam_u - 0.30 * cam_r)
         eyes.spot(ob, hi @ Rc, g("glint", 0.17), glow, f"{ob.name}.sparkle")
         eyes.spot(ob, lo @ Rc, 0.42 * g("glint", 0.17), glow, f"{ob.name}.sparkle.small")
+    _key.update({"Clover": clover, "Clover's face": corneas, "pollen pellets": bpy.data.objects["Clover.pellets"]})
 
-    # ---- the giant: Rafi at his true size far behind the glass, the soft shape beside the lens
-    if g("giant", 1):
-        far = child.make_child(coll, "summer", dict(gaze=gaze, head_follow=0.0), "gentle_smile", lod=0, name="Rafi.far")
-        # no domes over his eyes: what is behind glass is found by rays he is hidden from, so through a dome his
-        # own eye would not show, only the garden behind him
-        for part in ("tear", "cornea"):
-            for sd in ("L", "R"):
-                bpy.data.objects.remove(bpy.data.objects[f"Rafi.far.{part}.{sd}"])
-        Hf = child.frame_matrix(far, "head")                                        # origin at the head's centre, face toward -Y
-        d_far = frame.depth_for(150.0, g("giant_px", 1250.0), cam, SIZE)
-        head_at = at(g("giant_x", 2560.0), g("giant_y", 470.0), d_far)
-        Rf = _axes(cam_pos - head_at)                                               # x his left, y up, z toward the camera
-        Rf = np.stack([Rf[:, 0], -Rf[:, 2], Rf[:, 1]], 1) @ rot("y", g("giant_tilt", 4.0))
-        far.matrix_world = kit.to_matrix(kit.frame(head_at, Rf) @ np.linalg.inv(Hf))
-        giant = list(far.children_recursive)
-        _seen_by(giant, camera=True, through_glass=False, shadow=True)
-        _no_subsurface(giant)
-        skins = []                                                                  # his materials that can take a lift
-        for ob in giant:
-            for slot in ob.material_slots:
-                m = slot.material
-                if m not in skins and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes):
-                    skins.append(m)
-        light.shade_lift(skins, g("giant_lift", 0.28))
 
-    # ---- the middle distance: a few more clover heads and sunlit leaves, placed by pixel
+def _giant(g, s):
+    """The giant: Rafi at his true size far behind the glass, the soft shape beside the lens."""
+    coll, at, cam, gaze = bpy.context.scene.collection, s.at, s.cam, s.gaze
+    cam_pos = s.basis[0]
+    far = child.make_child(coll, "summer", dict(gaze=gaze, head_follow=0.0), "gentle_smile", lod=0, name="Rafi.far")
+    # no domes over his eyes: what is behind glass is found by rays he is hidden from, so through a dome his
+    # own eye would not show, only the garden behind him
+    for part in ("tear", "cornea"):
+        for sd in ("L", "R"):
+            bpy.data.objects.remove(bpy.data.objects[f"Rafi.far.{part}.{sd}"])
+    Hf = child.frame_matrix(far, "head")                                        # origin at the head's centre, face toward -Y
+    d_far = frame.depth_for(150.0, g("giant_px", 1250.0), cam, SIZE)
+    head_at = at(g("giant_x", 2560.0), g("giant_y", 470.0), d_far)
+    Rf = _axes(cam_pos - head_at)                                               # x his left, y up, z toward the camera
+    Rf = np.stack([Rf[:, 0], -Rf[:, 2], Rf[:, 1]], 1) @ rot("y", g("giant_tilt", 4.0))
+    far.matrix_world = kit.to_matrix(kit.frame(head_at, Rf) @ np.linalg.inv(Hf))
+    giant = list(far.children_recursive)
+    _seen_by(giant, camera=True, through_glass=False, shadow=True)
+    _no_subsurface(giant)
+    skins = []                                                                  # his materials that can take a lift
+    for ob in giant:
+        for slot in ob.material_slots:
+            m = slot.material
+            if m not in skins and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes):
+                skins.append(m)
+    light.shade_lift(skins, g("giant_lift", 0.28))
+
+
+def _middle(g, s):
+    """The middle distance: a few more clover heads and sunlit leaves, placed by pixel. The heads are the hero's
+    flower again, or a plainer one (both plain when _clover is left out)."""
+    coll, at, cam_r = bpy.context.scene.collection, s.at, s.basis[2]
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
+    radius = g("head_radius", 4.2)
     plain = kit.hide_source(_clover_ball(2, radius, count=90, hood=False).to_object("mid.clover.plain", coll, None, petal))
-    heads = (bpy.data.objects["hero.clover.flower"].data, plain.data)                # the hero's mesh again, or a plainer one
+    hero = bpy.data.objects.get("hero.clover.flower")
+    heads = ((hero or plain).data, plain.data)
     for i, (px, py, depth, which) in enumerate(MID_HEADS):
         c = at(px, py, depth)
         root = kit.empty(f"mid.clover.{i}", coll, matrix=kit.frame(c, rot("z", 67.0 * i)))
@@ -647,11 +661,15 @@ def build(params):
         R = rot(tuple(cam_r), tilt) @ rot("z", spin)
         lf.to_object(f"mid.leaf.{i}", coll, None, leafy, matrix=kit.frame(c, R))
 
-    # ---- the words band: the leaf carpet close under the lens, and what shades it. Clover leaves at their true
-    # size lie open just below eye level from the lens out to a third of the way to Clover: seen across at a low angle
-    # and far out of focus, they fill the bottom of the picture. A dandelion stands beside them, out of the picture
-    # on the sun's side, its flower between the sun and the carpet, so the carpet lies in its shade and takes only the
-    # sky's light.
+
+def _carpet(g, s):
+    """The words band: the leaf carpet close under the lens, and what shades it. Clover leaves at their true
+    size lie open just below eye level from the lens out to a third of the way to Clover: seen across at a low angle
+    and far out of focus, they fill the bottom of the picture. A dandelion stands beside them, out of the picture
+    on the sun's side, its flower between the sun and the carpet, so the carpet lies in its shade and takes only the
+    sky's light."""
+    coll, at, d_c, eye, fwd, right, heading = bpy.context.scene.collection, s.at, s.d_c, s.eye, s.fwd, s.right, s.heading
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     Rw = np.stack([right, fwd, UP], 1)                                              # a leaf's own x, y, z in the world
     tones = np.random.default_rng([707, 31]).uniform(0.88, 1.08, len(NEAR_LEAVES))
     for i, (px, row, share, tilt, turn) in enumerate(NEAR_LEAVES):
@@ -667,8 +685,38 @@ def build(params):
     flora.paint(fl, fl.attrs["col"][:, :3]).to_object("near.dandelion.flower", coll, None, petal, matrix=stand)
     green.to_object("near.dandelion.green", coll, None, leafy, matrix=stand)
 
-    _key.update({"Clover": clover, "Clover's face": corneas, "pollen pellets": bpy.data.objects["Clover.pellets"],
-                 "lens": props.lens_object(glass), "Rafi's eye": bpy.data.objects[f"Rafi.cornea.{side}"]})
+
+def build(params):
+    _key.clear()
+    g = params.get
+    on = {stage: bool(int(g(stage, 1))) for stage in STAGES}
+    W, H = SIZE
+
+    # ---- camera: level with the top of Clover's flower, the horizon's row sets its tilt
+    lens = g("lens", 42.0)
+    heading = math.radians(g("heading", 74.0))                                      # compass bearing it looks along
+    fwd = np.array([math.sin(heading), math.cos(heading), 0.0])
+    right = np.array([fwd[1], -fwd[0], 0.0])
+    eye = np.array([g("cam_x", -420.0), g("cam_y", 180.0), g("cam_z", 38.8)])
+    tan = 18.0 / lens
+    pitch = math.atan((g("horizon", 850.0) - H / 2) / (W / 2) * tan)
+    target = eye + fwd * 100.0 + UP * 100.0 * math.tan(pitch)
+    cam = kit.camera("camera", tuple(eye), tuple(target), lens=lens, clip=(0.5, 200000.0))
+    bpy.context.view_layer.update()
+    cam_pos, cam_f, cam_r, cam_u = frame.basis(cam)
+
+    _light(g, heading)
+    d_c = frame.depth_for(1.0, g("ppu", 130.0), cam, SIZE)                          # Clover's size: pixels per unit
+    side = "R"                                                                      # the eye he holds the glass to
+    s = _Shot(cam, eye, target, lens, heading, fwd, right, tan, (cam_pos, cam_f, cam_r, cam_u), d_c,
+              eyes.material(g("sparkle", 3.0)), side,
+              (f"eye_{side}", (g("gaze_x", -80.0), g("gaze_y", -30.0), 260.0)))   # across and down, toward Clover
+    for stage, make in (("eye", _eye), ("garden", _garden), ("clover", _clover), ("giant", _giant),
+                        ("middle", _middle), ("carpet", _carpet)):
+        if on[stage]:
+            make(g, s)
+        elif stage == "clover":                                                     # focus on the plane she would be in
+            kit.depth_of_field(cam, d_c, g("blur", 70.0) * tan * d_c / W)
 
 
 def key_objects():
