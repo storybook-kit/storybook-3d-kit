@@ -1,0 +1,140 @@
+"""sets.hive: the comb face as a raster (Face), the thinned wax (thinned on small arrays, thin_sheet on a built
+sheet), a sheet's contents on one face only."""
+import unittest
+
+import bpy
+import numpy as np
+
+from storybook3d import core as kit
+from storybook3d import shading
+from storybook3d.sets import hive
+
+
+def small_sheet(name, **more):
+    args = dict(width=24.0, height=14.0, seed=4, far=True, attach=False)
+    args.update(more)
+    sheet = hive.comb_sheet(name, **args)
+    bpy.context.view_layer.update()
+    return sheet
+
+
+class Thinned(unittest.TestCase):
+    """Two cells of three vertices per face: front blocks 0-2 and 3-5, back blocks 6-8 and 9-11."""
+    verts = np.arange(12 * 3, dtype=np.float64).reshape(12, 3)
+    quads = np.array([[0, 1, 2, 0], [3, 4, 5, 3],              # the -1 face of cells 0 and 1
+                      [6, 7, 8, 6], [9, 10, 11, 9],            # the +1 face
+                      [0, 6, 7, 1], [3, 9, 10, 4]])            # the edge strips, front to back
+    tris = np.array([[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]])
+
+    def test_keeps_the_viewers_face_of_kept_cells_and_reindexes(self):
+        attrs = {"age": np.arange(12.0)}
+        v, q, t, a = hive.thinned(self.verts, self.quads, self.tris, attrs, 2, np.array([True, False]))
+        np.testing.assert_array_equal(v, self.verts[[0, 1, 2, 6, 7]])
+        np.testing.assert_array_equal(v[q], self.verts[self.quads[[0, 4]]])
+        np.testing.assert_array_equal(v[t], self.verts[self.tris[[0]]])
+        np.testing.assert_array_equal(a["age"], [0.0, 1.0, 2.0, 6.0, 7.0])
+
+    def test_keeps_nothing_for_no_cells(self):
+        v, q, t, _ = hive.thinned(self.verts, self.quads, self.tris, {}, 2, np.array([False, False]))
+        self.assertEqual((len(v), len(q), len(t)), (0, 0, 0))
+
+    def test_refuses_a_mesh_that_is_not_two_halves_of_cell_blocks(self):
+        for verts, cells, keep in ((self.verts[:11], 2, [True, True]), (self.verts, 4, [True] * 4),
+                                   (self.verts, 2, [True])):
+            with self.assertRaises(ValueError):
+                hive.thinned(verts, self.quads, self.tris, {}, cells, np.array(keep))
+
+
+class ThinSheet(unittest.TestCase):
+    def test_keeps_the_front_of_the_kept_cells_and_refuses_a_second_time(self):
+        sheet = small_sheet("thin-test")
+        me = sheet.comb.data
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        corner = np.empty(len(me.loops), np.int32)
+        me.loops.foreach_get("vertex_index", corner)
+        total = np.empty(len(me.polygons), np.int32)
+        me.polygons.foreach_get("loop_total", total)
+        quads = corner[:int((total == 4).sum()) * 4].reshape(-1, 4)
+        cells, half = len(sheet.x), len(co) // 2
+        per = half // cells
+        keep = sheet.x < 0.0
+        front = np.flatnonzero(np.repeat(keep, per))                           # every vertex of a kept cell's -1 face
+        strips = quads[(quads < half).any(1) & (quads >= half).any(1)]
+        strips = strips[keep[(strips % half) // per].all(1)]
+        want = np.unique(np.concatenate([front, strips.ravel()]))
+        material = sheet.comb.data.materials[0]
+        ob = hive.thin_sheet(sheet, keep)
+        self.assertIs(sheet.comb, ob)
+        self.assertEqual((ob.name, ob.parent, ob.data.materials[0]), ("thin-test.comb", sheet.root, material))
+        got = np.empty(len(ob.data.vertices) * 3, np.float32)
+        ob.data.vertices.foreach_get("co", got)
+        np.testing.assert_array_equal(got.reshape(-1, 3), co[want])
+        with self.assertRaises(ValueError):
+            hive.thin_sheet(sheet, keep)
+
+
+class FaceRaster(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sheet = small_sheet("face-test", faces=(-1,))
+        cls.face = hive.Face(cls.sheet, seed=5)
+
+    def test_one_face_of_contents(self):
+        names = [o.name for obs in self.sheet.contents.values() for o in obs]
+        self.assertTrue(names)
+        self.assertTrue(all(n.endswith(".front") for n in names))
+        with self.assertRaises(ValueError):
+            small_sheet("face-test.bad", faces=(0,))
+
+    def test_index_finds_each_cell_at_its_centre_and_nothing_far_off(self):
+        f, sh = self.face, self.sheet
+        np.testing.assert_array_equal(f.index(sh.x, sh.z), np.arange(len(sh.x)))
+        np.testing.assert_array_equal(f.index([1e4, -1e4], [0.0, 0.0]), [-1, -1])
+        self.assertTrue(f.built(sh.x, sh.z).all())
+
+    def test_chance_thins_only_the_named_states(self):
+        f, sh = self.face, self.sheet
+        most = hive.STATES[int(np.bincount(sh.state).argmax())]
+        some = sh.state == hive.S[most]
+        self.assertTrue((~some).any())
+        np.testing.assert_array_equal(f.chance(sh.x, sh.z, {most: 0.0}), ~some)
+        self.assertTrue(f.chance(sh.x, sh.z, {most: 1.0}).all())
+        half = f.chance(sh.x, sh.z, {most: 0.5})
+        np.testing.assert_array_equal(half, f.chance(sh.x, sh.z, {most: 0.5}))
+        self.assertTrue(half[some].any() and not half[some].all())
+        np.testing.assert_array_equal(f.holds(sh.x, sh.z, [most]), some)
+
+    def test_flat_lies_on_the_rims_and_hides_what_is_behind(self):
+        f, sh = self.face, self.sheet
+        p = f.flat(sh.x, sh.z)
+        np.testing.assert_allclose(p[:, 1], -f.rim)
+        np.testing.assert_allclose(f.normal, [0.0, -1.0, 0.0])
+        eye = np.array([0.0, -80.0, -6.0])
+        i = sh.nearest(0.0, -6.0)
+        behind, before = eye + (p[i] - eye) * 1.5, eye + (p[i] - eye) * 0.5
+        self.assertEqual(f.hides(eye, np.array([behind, before])).tolist(), [True, False])
+        self.assertEqual(f.hides(eye, np.array([[300.0, 40.0, 0.0]])).tolist(), [False])
+        np.testing.assert_allclose(f.stand([sh.x[i]], [sh.z[i]])[0], sh.point(float(sh.x[i]), float(sh.z[i])))
+
+    def test_local_undoes_flat_and_a_face_is_an_occluder(self):
+        f, sh = hive.Face(self.sheet, seed=5), self.sheet
+        f.M = kit.frame((3.0, -40.0, 7.0), kit.rot("z", 30.0) @ kit.rot("x", 10.0))
+        f.Mi = np.linalg.inv(f.M)
+        for off in (0.0, 2.5):                                     # on the rims' plane, and off it
+            x, z = f.local(f.flat(sh.x, sh.z) + f.M[:3, 1] * off)
+            np.testing.assert_allclose(x, sh.x, atol=1e-9)
+            np.testing.assert_allclose(z, sh.z, atol=1e-9)
+        self.assertIsInstance(self.face, shading.Occluder)
+
+    def test_the_other_face(self):
+        g = hive.Face(self.sheet, face=1)
+        np.testing.assert_allclose(g.normal, [0.0, 1.0, 0.0])
+        np.testing.assert_allclose(g.flat([0.0], [-5.0])[0, 1], g.rim)
+        with self.assertRaises(ValueError):
+            hive.Face(self.sheet, face=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

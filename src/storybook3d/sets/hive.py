@@ -22,6 +22,11 @@ Objects of note, by name: '<name>' (the sheet's root empty), '<name>.comb' (the 
 '.back' (the instancers), '<name>.attachment' (the wax where it meets the ceiling); for a hollow '<name>.wood', the sheets
 '<name>.comb.0' ... counted from the viewer. The collection '<name>.combs' holds every comb mesh of a hollow (for
 light linking). Sheet.frame() gives the matrix that stands a bee on a face; Sheet.point() a point on it.
+
+A sheet seen from one side: comb_sheet(faces=(-1,)) (and hollow's) fills only that face's cells; thin_sheet(sheet,
+keep) cuts the wax down to that face of the cells a camera sees; Face(sheet) is that face as a raster of cells
+(which cell is under a point, how deep, what it holds) and an occluder (shading.Occluder) for culling and painted
+shadow.
 """
 import math
 from dataclasses import dataclass, field
@@ -479,9 +484,90 @@ class Sheet:
         return np.array(self.root.matrix_world) @ kit.frame(p, Rm)
 
 
+class Face:
+    """One face of a comb sheet as a raster over the sheet's own (x, z), `step` units to a pixel: the built cell
+    under a point (to within a step), whether the comb there has its full depth (rims at least `full` of the highest
+    rim), and what the cell holds; and the plane of its rims in the world, for culling and for bees to stand on.
+    face -1 looks along the sheet's -Y (toward a cut-away's viewer), +1 along +Y. The sheet's matrix is read once,
+    here: update the view layer after placing it. seed: the fixed number per cell that chance() thins by. A Face
+    is a shading.Occluder (hides), for crowd culling and for shading.shadow_share."""
+
+    def __init__(self, sheet, seed=0, full=0.86, step=CELL / 3, face=-1):
+        if face not in (-1, 1):
+            raise ValueError(f"Face: face {face} is neither -1 nor 1")
+        self.sheet, self.step, self.face = sheet, step, face
+        self.x0, self.z0 = float(sheet.x.min()) - 3 * CELL, float(sheet.z.min()) - 3 * CELL
+        self.size = (float(sheet.x.max()) + 3 * CELL - self.x0, float(sheet.z.max()) + 3 * CELL - self.z0)
+        n = len(sheet.x)
+        i = np.rint((sheet.x - self.x0) / step).astype(np.int64)
+        j = np.rint((sheet.z - self.z0) / step).astype(np.int64)
+        self.cell = np.full((int(self.size[0] / step) + 3, int(self.size[1] / step) + 3), -1, np.int64)
+        for di, dj in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, -1), (0, 1), (-1, 0), (1, 0), (0, 0)):
+            self.cell[i + di, j + dj] = np.arange(n)          # each cell's own centre is written last
+        self.rim = float(sheet.top.max())
+        self.full = sheet.top >= full * self.rim
+        self.dice = np.random.default_rng([int(seed), 77]).random(n)
+        self.M = np.array(sheet.root.matrix_world, np.float64)
+        self.Mi = np.linalg.inv(self.M)
+        self.normal = face * self.M[:3, 1]
+
+    def index(self, x, z):
+        """The index of the built cell under sheet points (x, z) (into the Sheet's per-cell arrays), or -1."""
+        i = np.rint((np.asarray(x) - self.x0) / self.step).astype(np.int64)
+        j = np.rint((np.asarray(z) - self.z0) / self.step).astype(np.int64)
+        ok = (i >= 0) & (j >= 0) & (i < self.cell.shape[0]) & (j < self.cell.shape[1])
+        return np.where(ok, self.cell[np.where(ok, i, 0), np.where(ok, j, 0)], -1)
+
+    def built(self, x, z):
+        return self.index(x, z) >= 0
+
+    def deep(self, x, z):
+        """True over built cells of full depth."""
+        k = self.index(x, z)
+        return (k >= 0) & self.full[np.maximum(k, 0)]
+
+    def chance(self, x, z, thin):
+        """True where a bee may stand when a crowd is thinned: thin = {state name: share of those cells kept}; cells
+        in other states are all kept. Each cell's fate is fixed by the seed, so the same cells are kept every time."""
+        k = np.maximum(self.index(x, z), 0)
+        keep = np.ones(len(k))
+        for s, v in thin.items():
+            keep = np.where(self.sheet.state[k] == S[s], v, keep)
+        return self.dice[k] < keep
+
+    def holds(self, x, z, names):
+        """True where the cell under a point is built and in one of the named states."""
+        k = self.index(x, z)
+        return (k >= 0) & np.isin(self.sheet.state[np.maximum(k, 0)], [S[n] for n in names])
+
+    def flat(self, x, z):
+        """World points on the plane of the face's highest rims (the sheet's bow left out): for culling."""
+        x, z = np.asarray(x, np.float64), np.asarray(z, np.float64)
+        return kit.apply(self.M, np.stack([x, np.full(x.shape, self.face * self.rim), z], -1))
+
+    def local(self, points):
+        """The sheet's own (x, z) of world points, their distance off the sheet's plane dropped: flat undone."""
+        q = kit.apply(self.Mi, np.asarray(points, np.float64).reshape(-1, 3))
+        return q[:, 0], q[:, 2]
+
+    def stand(self, x, z):
+        """World points on the rims themselves (Sheet.point), where a bee's feet go."""
+        return np.array([self.sheet.point(float(a), float(b), self.face, 0.0) for a, b in zip(x, z)]).reshape(-1, 3)
+
+    def hides(self, eye, points):
+        """True for the world points this sheet keeps from `eye` (a camera or lamp on this face's side): the line
+        from the eye crosses the plane of the rims over a built cell before it reaches the point."""
+        eye = np.asarray(eye, np.float64)
+        p0 = kit.apply(self.M, np.array([0.0, self.face * self.rim, 0.0]))
+        d = np.asarray(points, np.float64).reshape(-1, 3) - eye
+        t = ((p0 - eye) @ self.normal) / np.minimum(d @ self.normal, -1e-9)
+        hit = kit.apply(self.Mi, eye + d * t[:, None])
+        return (t > 0) & (t < 0.999) & self.built(hit[:, 0], hit[:, 2])
+
+
 def comb_sheet(name="comb", collection=None, width=90.0, height=60.0, shape=None, clip=None, states=None, age=0.72,
                seed=0, depth=DEPTH, wall=0.3, tilt=13.0, cell=CELL, taper=5, bow=1.2, wobble=0.2, far=False, attach=True,
-               edge_new=1.0, matrix=None, parent=None, prefix="hive", bounds=None):
+               edge_new=1.0, matrix=None, parent=None, prefix="hive", bounds=None, faces=(-1, 1)):
     """One hanging comb sheet, cells on both faces of a midrib, as a single mesh plus instanced cell contents.
 
     width, height   size in units; the sheet spans x in [-width/2, width/2] and hangs from z = 0 down to -height
@@ -497,9 +583,13 @@ def comb_sheet(name="comb", collection=None, width=90.0, height=60.0, shape=None
     far             cheaper level of detail: no chamfered rims, coarser contents, liquids without refraction
     attach          build the band of wax that joins the top edge to the ceiling ('<name>.attachment')
     bounds          (x0, x1, z0, z1) of the lattice when shape/clip are custom; default from width and height
+    faces           the faces whose cells get their contents: (-1,) for a sheet seen from the -Y side only (the
+                    wax is built on both faces whatever this says)
     matrix          4 x 4 placing the sheet (its root) in the world or under `parent`
     Returns a Sheet. Everything random comes from `seed`.
     """
+    if not faces or any(f not in (-1, 1) for f in faces):
+        raise ValueError(f"comb_sheet: faces {faces} must be taken from (-1, 1)")
     collection = collection or bpy.context.scene.collection
     mats = materials(prefix)
     rng = np.random.default_rng([int(seed), 1])
@@ -618,6 +708,8 @@ def comb_sheet(name="comb", collection=None, width=90.0, height=60.0, shape=None
     contents = {}
     roomy = (T_s - mid_s) > 0.75 * depth
     for face in (-1, 1):
+        if face not in faces:
+            continue
         fr = np.random.default_rng([int(seed), 2, face + 1])
         nf = nrm0 * face
         axis = nf * cosT + up0 * sinT
@@ -714,6 +806,71 @@ def ceiling(name="ceiling", collection=None, size=(160.0, 80.0), z=0.4, seed=0, 
     g.quads = g.quads[:, ::-1]                                    # the visible side is the underside
     g.with_attr("zone", 0.0)
     return g.to_object(name, collection, parent, materials(prefix)["wood"])
+
+
+# ------------------------------------------------------------------------------------------------- thinning the wax
+
+
+def thinned(verts, quads, tris, attrs, cells, keep):
+    """A comb_sheet's wax mesh as arrays, without what a viewer on the -1 side never sees: kept are the -1 face of
+    the cells in the mask `keep` (one bool per built cell) and the strips that close the sheet's edge at those
+    cells; the vertices nothing uses are left out and the faces re-indexed. The arrays are as comb_sheet builds
+    them: per cell a block of vertices for face -1, then the same blocks again for face +1. Returns (verts, quads,
+    tris, attrs)."""
+    keep = np.asarray(keep, bool)
+    half = len(verts) // 2
+    if len(keep) != cells or cells < 1 or len(verts) != 2 * half or half % cells:
+        raise ValueError(f"thinned: {len(verts)} vertices are not two equal halves of {cells} cell blocks "
+                         f"(keep has {len(keep)})")
+    per = half // cells
+
+    def wanted(faces):
+        front = faces < half
+        return front.any(1) & keep[(faces % half) // per].all(1)
+
+    quads, tris = quads[wanted(quads)], tris[wanted(tris)]
+    used = np.zeros(len(verts), bool)
+    used[quads.ravel()] = True
+    used[tris.ravel()] = True
+    new = np.cumsum(used) - 1
+    return verts[used], new[quads], new[tris], {k: np.asarray(v)[used] for k, v in attrs.items()}
+
+
+def thin_sheet(sheet, keep, collection=None):
+    """Replace a sheet's wax ('<name>.comb') by its -1 face over the cells in `keep` (see thinned): comb_sheet builds
+    both faces of every cell, and of a sheet hanging behind another a viewer sees a strip of one face. The new mesh
+    keeps the name, parent and material, is shaded smooth with no sharp edges, goes into `collection` (default the
+    scene's) and is not in a hollow's '<name>.combs'. Sheet.comb is set to it and returned. Refuses a mesh that is
+    not as comb_sheet built it (already thinned, or changed since)."""
+    old = sheet.comb
+    me = old.data
+    cells = len(sheet.x)
+    total = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_total", total)
+    start = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_start", start)
+    nq = int((total == 4).sum())
+    nv = len(me.vertices)
+    per = nv // (2 * cells) if cells else 0
+    if (nv != 2 * cells * per or per not in (19, 25) or (total[:nq] != 4).any() or (total[nq:] != 3).any()
+            or len(total) - nq != 12 * cells or (start != np.concatenate([[0], np.cumsum(total)[:-1]])).any()
+            or any(me.attributes.get(a) is None for a in ("age", "deep", "rnd")) or len(keep) != cells):
+        raise ValueError(f"thin_sheet: {old.name} is not the wax comb_sheet built for {cells} cells")
+    co = np.empty(nv * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    corner = np.empty(len(me.loops), np.int32)
+    me.loops.foreach_get("vertex_index", corner)
+    attrs = {}
+    for name in ("age", "deep", "rnd"):
+        attrs[name] = np.empty(nv, np.float32)
+        me.attributes[name].data.foreach_get("value", attrs[name])
+    geo = Geo(*thinned(co.reshape(-1, 3), corner[:nq * 4].reshape(-1, 4), corner[nq * 4:].reshape(-1, 3), attrs,
+                       cells, keep))
+    name, material = old.name, me.materials[0]
+    bpy.data.objects.remove(old)
+    bpy.data.meshes.remove(me)
+    sheet.comb = geo.to_object(name, collection, sheet.root, material)
+    return sheet.comb
 
 
 # ------------------------------------------------------------------------------------------------- hive light
@@ -867,7 +1024,7 @@ class Hollow:
 def hollow(name="hive", collection=None, half=(85.0, 55.0), height=120.0, wall=24.0, cut=None, sheets=5,
            spacing=SPACING, first=-8.0, comb_angle=0.0, entrance_angle=38.0, entrance_height=0.5, entrance_radius=8.0, entrance_turn=0.0,
            above=60.0, below=24.0, square=5.0, flare=0.14, burls=None, states=None, seed=0, depth=DEPTH, cell_wall=0.3, mesh=2.0, far_from=3,
-           matrix=None, prefix="hive"):
+           matrix=None, prefix="hive", faces=(-1, 1)):
     """A hollow in the trunk of an old tree, hung with parallel comb sheets.
 
     Its own axes: the origin at the middle of the hollow's floor, Z up, the entrance on the -X side, a cut-away
@@ -880,7 +1037,8 @@ def hollow(name="hive", collection=None, half=(85.0, 55.0), height=120.0, wall=2
     sheets          how many, or a list of dicts, nearest first, each with any of: offset (the sheet's distance
                     from the hollow's axis along the sheets' normal), span (x0, x1 along the sheet), length (how
                     far it hangs), states (a state map in the sheet's own x and z; z = 0 at the hollow's top),
-                    seed, age, far, depth, bow, taper, round (how square the lower corners are; 2 a half ellipse)
+                    seed, age, far, depth, bow, taper, round (how square the lower corners are; 2 a half ellipse),
+                    faces
     states          the state map of every sheet that brings none of its own; default natural_map on each
     spacing, first  centre-to-centre distance (17.5 leaves the true bee space) and the nearest sheet's offset
     comb_angle      degrees the sheets are turned about Z; 0 = parallel to the cut, their -1 faces to the viewer
@@ -895,6 +1053,8 @@ def hollow(name="hive", collection=None, half=(85.0, 55.0), height=120.0, wall=2
                     entrance, height as a fraction of the hollow's, radius)]; default six seeded ones
     mesh            step of the wood's meshing grid, in units; far_from: sheets from this index use the cheap
                     level of detail
+    faces           the faces of every sheet whose cells get their contents (comb_sheet): (-1,) for a cut-away
+                    seen from in front, where the far faces never show
     The dance floor is the full-depth comb nearest the entrance, a little way in (Hollow.dance_floor).
     Returns a Hollow. Objects: '<name>.wood', '<name>.comb.<k>' (sheet roots), the collection '<name>.combs'.
     """
@@ -996,7 +1156,7 @@ def hollow(name="hive", collection=None, half=(85.0, 55.0), height=120.0, wall=2
                         clip=clip, states=s_map, age=spec.get("age", 0.74), seed=s_seed,
                         depth=spec.get("depth", depth), wall=cell_wall, far=spec.get("far", k >= far_from),
                         bow=spec.get("bow", 1.2), taper=spec.get("taper", 4), bounds=(x0, x1, -length * 1.06, 0.0), parent=root,
-                        matrix=kit.frame(origin, np.stack([ex, ey, ez], 1)), prefix=prefix)
+                        matrix=kit.frame(origin, np.stack([ex, ey, ez], 1)), prefix=prefix, faces=spec.get("faces", faces))
         built.append(sh)
     kit.receivers_collection(f"{name}.combs", [s.comb for s in built])
 
