@@ -1,7 +1,8 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
-(placed); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
+(placed, stretched); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
 keep; and the court round her (swarm.court_layout and court_clear on numbers, swarm.court built)."""
+import inspect
 import math
 import unittest
 
@@ -362,6 +363,27 @@ class Placing(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "lod"):
             bee.placed(lod=1)
 
+    def test_placed_has_make_bees_placement_parameters_and_defaults(self):
+        mine = inspect.signature(bee.placed).parameters
+        theirs = inspect.signature(bee.make_bee).parameters
+        self.assertEqual(list(mine), ["kind", "pose", "expression", "seed", "location", "normal", "heading", "scale",
+                                      "design"])
+        for name, p in mine.items():
+            self.assertIn(name, theirs)
+            self.assertEqual(p.default, theirs[name].default, name)
+
+    def test_stretched_is_what_lengthen_leaves_and_keeps_its_input(self):
+        rig = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict()
+        M0 = rig["matrix"].copy()
+        once = bee.stretched(rig, 1.3)
+        self.assertNotIn("built_matrix", rig)
+        np.testing.assert_array_equal(rig["matrix"], M0)
+        np.testing.assert_array_equal(once["matrix"], M0 @ np.diag([1.0, 1.3, 1.0, 1.0]))
+        np.testing.assert_array_equal(once["built_matrix"], M0)
+        self.assertEqual(once["along"], 1.3)
+        again = bee.stretched(bee.stretched(rig, 1.8), 1.3)              # from as built, as a second lengthen
+        np.testing.assert_array_equal(again["matrix"], once["matrix"])
+
 
 class ChangingBuilt(unittest.TestCase):
     """lengthen, bend_tail and tail_tip agree with each other on a built queen and keep their order; milky_wings,
@@ -391,7 +413,7 @@ class ChangingBuilt(unittest.TestCase):
         M = bee.world_matrix(root)
         np.testing.assert_array_equal(bee.rig(root)["matrix"], M)
         ends = bee.bent(bee.apply(body.A, np.array([[0.0, ry, 0.0], [0.0, ry - 0.7, 0.0]])), body.A, ry, 0.5 * ry, 80.0)
-        tip, sunk = bee.tail_tip(1.2, 0.5, 80.0, pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
+        tip, sunk = bee.tail_tip(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT), 1.2, 0.5, 80.0)
         np.testing.assert_array_equal(np.array([tip, sunk]), bee.apply(M, ends))
         self.assertEqual(bee.rig(root)["bent"], (0.5, 80.0))
 
@@ -401,7 +423,7 @@ class ChangingBuilt(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "start_share"):
                 bee.bend_tail(root, share, 80.0)
             with self.assertRaisesRegex(ValueError, "start_share"):
-                bee.tail_tip(start_share=share, angle=80.0, pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
+                bee.tail_tip(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT), start_share=share, angle=80.0)
         self.assertNotIn("bent", bee.rig(root))
 
     def test_lengthen_moves_body_points_and_keeps_the_thorax(self):
@@ -511,9 +533,7 @@ class CourtLayout(unittest.TestCase):
     """court_layout and court_clear on numbers: a queen placed, not built."""
 
     def queen(self, along=1.0):
-        q = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict()
-        q["matrix"] = q["matrix"] @ np.diag([1.0, along, 1.0, 1.0])
-        return q
+        return bee.stretched(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict(), along)
 
     def test_the_ring_and_the_two_at_her_head(self):
         from storybook3d.cast import swarm
