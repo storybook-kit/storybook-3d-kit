@@ -1,8 +1,10 @@
 """Rafi's gaze and his held-out glass, checked on the rig alone (no meshes are built): how far the head follows a
-gaze, the limits on head and eyes, how near the eyes converge, and the turn of a lens held out to face a camera."""
+gaze, the limits on head and eyes, how near the eyes converge, and the turn of a lens held out to face a camera; and
+his head built alone (lod 0) against all of him."""
 import math
 import unittest
 
+import bpy
 import numpy as np
 
 from storybook3d.cast import child
@@ -106,6 +108,33 @@ class LensFace(unittest.TestCase):
     def test_lens_face_needs_a_lens(self):
         with self.assertRaises(ValueError):
             child.named_pose("stand_glass", lens_face=(0.0, -900.0, 110.0))
+
+
+class HeadOnly(unittest.TestCase):
+    def test_the_head_as_in_a_whole_build_without_arms_body_or_clothes(self):
+        coll = bpy.data.collections.new("child-test")
+        bpy.context.scene.collection.children.link(coll)
+        try:
+            whole = child.make_child(coll, lod=0, name="Whole")
+            head = child.make_child(coll, lod=0, name="Head", head_only=True)
+            parts = {o.name.split(".", 1)[1]: o for o in whole.children_recursive}
+            kept = {o.name.split(".", 1)[1]: o for o in head.children_recursive}
+            dropped = sorted(set(parts) - set(kept))
+            self.assertEqual(set(kept) - set(parts), set())
+            self.assertEqual(dropped, ["arm.L", "arm.R", "body", "boot.L", "boot.R", "boot.rim.L", "boot.rim.R",
+                                       "shorts", "shorts.hems", "tee", "tee.collar", "tee.hem"])
+            for k, ob in kept.items():
+                if ob.type == "MESH":
+                    a, b = np.empty(len(ob.data.vertices) * 3), np.empty(len(parts[k].data.vertices) * 3)
+                    ob.data.vertices.foreach_get("co", a)
+                    parts[k].data.vertices.foreach_get("co", b)
+                    np.testing.assert_array_equal(a, b, err_msg=k)
+            for m in ("tee", "shorts", "boot"):                                    # made all the same
+                self.assertIn(f"Head.{m}", bpy.data.materials)
+        finally:
+            for ob in list(coll.all_objects):
+                bpy.data.objects.remove(ob)
+            bpy.data.collections.remove(coll)
 
 
 if __name__ == "__main__":

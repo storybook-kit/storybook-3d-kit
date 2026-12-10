@@ -1920,7 +1920,7 @@ _RIGS = {}
 
 
 def make_child(collection, outfit="summer", pose="stand", expression="gentle_smile", seed=11, lod=1, look_at=None,
-               location=(0.0, 0.0, 0.0), rotation=0.0, name="Rafi", hair=True, lens_to=None):
+               location=(0.0, 0.0, 0.0), rotation=0.0, name="Rafi", hair=True, lens_to=None, head_only=False):
     """Build Rafi in `collection` and return his root object (an empty on the ground under his pelvis; his own
     forward is -Y, `rotation` turns him about +Z in degrees, positive to his left).
 
@@ -1933,6 +1933,9 @@ def make_child(collection, outfit="summer", pose="stand", expression="gentle_smi
                 hand with a `lens` target, as look_glass, crouch_glass, kneel_glass and eye_lens do), or it is a ValueError.
     lod         0 far off, 1 a figure in a spread, 2 a face close-up: meshing steps and hair counts (see LOD).
     seed        everything random (hair, brows, lashes).
+    head_only   his head alone (face, eyes, lids, brows, mouth, and his hair if `hair`): no arms, body or clothes,
+                for a close-up that shows only his face, so the build's time and memory go to it. The materials are
+                made as for all of him, the clothes' included.
 
     Objects of note, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus targets, and where
     storybook3d.cast.eyes.glints paints his catchlights), '<name>.head', '<name>.hair', and the collection
@@ -1967,6 +1970,8 @@ def make_child(collection, outfit="summer", pose="stand", expression="gentle_smi
     build_mouth(name, rig, collection, root, mats)
     if hair:
         build_hair(name, rig, head_geo, collection, root, mats, np.random.default_rng([seed, 3]), L["hair"], L["hair_width"])
+    if head_only:
+        return root
     for s, _ in SIDES:
         build_arm(name, rig, s, collection, root, mats, L["arm"])
     build_body(name, rig, collection, root, mats, L["body"])
