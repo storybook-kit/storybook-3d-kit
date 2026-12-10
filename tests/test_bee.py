@@ -1,6 +1,7 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
-into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins, and changing a built bee
-(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the court round her (swarm.court)."""
+into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
+(placed); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
+keep; and the court round her (swarm.court)."""
 import math
 import unittest
 
@@ -329,10 +330,43 @@ class Bent(unittest.TestCase):
                 bee.bent(P, self.A, self.RY, start, self.ANGLE)
 
 
+QUEEN_POSE = dict(preset="lay", ground=1.9, pitch=6.0, abdomen_curl=10.0)
+QUEEN_AT = dict(kind="queen", location=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), heading=(-1.0, 0.0, 0.2), scale=1.2)
+
+
+class Placing(unittest.TestCase):
+    """placed works out what make_bee does, with make_bee's defaults, and refuses what make_bee does not take."""
+
+    def test_placed_is_what_make_bee_records(self):
+        import bpy
+        coll = bpy.data.collections.new("placed-test")
+        p = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
+        root = bee.make_bee(coll, pose=bee.pose(**QUEEN_POSE), lod=2, name="PlacedQueen", **QUEEN_AT)
+        info = bee.rig(root)
+        np.testing.assert_array_equal(info["matrix"], p.matrix)
+        self.assertEqual((info["scale"], info["ground"], info["kind"]), (p.scale, p.ground, p.kind))
+        np.testing.assert_array_equal(info["location"], p.location)
+        np.testing.assert_array_equal(info["normal"], p.normal)
+        np.testing.assert_array_equal(bee.body_point(p._asdict(), "head", (0.0, -1.0, 0.0)),
+                                      bee.body_point(root, "head", (0.0, -1.0, 0.0)))
+        np.testing.assert_array_equal(bee.mouth_point(p._asdict()), bee.mouth_point(root))
+        for ob in list(coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(coll)
+
+    def test_placed_takes_make_bees_defaults(self):
+        p = bee.placed()
+        self.assertEqual(p.kind, "worker")
+        np.testing.assert_array_equal(p.location, [0.0, 0.0, 0.0])
+        self.assertEqual(p.design, bee.design_for("worker", 7))
+        with self.assertRaisesRegex(TypeError, "lod"):
+            bee.placed(lod=1)
+
+
 class ChangingBuilt(unittest.TestCase):
-    """lengthen, bend_tail and tail_tip agree with each other on a built queen; milky_wings, drop_fuzz and
-    swarm.without_fuzz take what they say and refuse a bee without it; swarm.court stands round her."""
-    POSE = dict(preset="lay", ground=1.9, pitch=6.0, abdomen_curl=10.0)
+    """lengthen, bend_tail and tail_tip agree with each other on a built queen and keep their order; milky_wings,
+    drop_fuzz and swarm.without_fuzz take what they say and refuse a bee without it, changing nothing; swarm.court
+    stands round her."""
 
     def setUp(self):
         import bpy
@@ -346,30 +380,62 @@ class ChangingBuilt(unittest.TestCase):
         bpy.data.collections.remove(self.coll)
 
     def queen(self, name, lod=2, **more):
-        return bee.make_bee(self.coll, "queen", bee.pose(**self.POSE), None, lod=lod, location=(0.0, 0.0, 0.0),
-                            normal=(0.0, -1.0, 0.0), heading=(-1.0, 0.0, 0.2), scale=1.2, name=name, **more)
+        return bee.make_bee(self.coll, pose=bee.pose(**QUEEN_POSE), lod=lod, name=name, **QUEEN_AT, **more)
 
     def test_tail_tip_is_where_the_built_tail_ends(self):
         root = self.queen("ChangeQueen")
         body = bee.rig(root)["body"]
         ry = float(body.abd_r[1])
-        bee.bend_tail(root, 0.5, 80.0)
-        M = bee.lengthen(root, 1.2)
-        np.testing.assert_array_equal(bee.world_matrix(root), M)
+        self.assertEqual([o.name for o in bee.bend_tail(root, 0.5, 80.0)], ["ChangeQueen.body", "ChangeQueen.fuzz"])
+        self.assertEqual(bee.lengthen(root, 1.2), root)
+        M = bee.world_matrix(root)
+        np.testing.assert_array_equal(bee.rig(root)["matrix"], M)
         ends = bee.bent(bee.apply(body.A, np.array([[0.0, ry, 0.0], [0.0, ry - 0.7, 0.0]])), body.A, ry, 0.5 * ry, 80.0)
-        tip, sunk = bee.tail_tip(bee.pose(**self.POSE), (0.0, -1.0, 0.0), (-1.0, 0.0, 0.2), 1.2, 1.2, 0.5, 80.0)
+        tip, sunk = bee.tail_tip(1.2, 0.5, 80.0, pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
         np.testing.assert_array_equal(np.array([tip, sunk]), bee.apply(M, ends))
+        self.assertEqual(bee.rig(root)["bent"], (0.5, 80.0))
+
+    def test_start_share_is_checked_in_its_own_terms(self):
+        root = self.queen("ChangeShare")
+        for share in (-0.1, 1.0, 3.2):
+            with self.assertRaisesRegex(ValueError, "start_share"):
+                bee.bend_tail(root, share, 80.0)
+            with self.assertRaisesRegex(ValueError, "start_share"):
+                bee.tail_tip(start_share=share, angle=80.0, pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
+        self.assertNotIn("bent", bee.rig(root))
 
     def test_lengthen_moves_body_points_and_keeps_the_thorax(self):
         root = self.queen("ChangeLong")
         centre, head = bee.body_point(root, "thorax"), bee.body_point(root, "head")
         mouth = bee.mouth_point(root)
         M0 = bee.rig(root)["matrix"]
-        M = bee.lengthen(root, 1.5)
+        bee.lengthen(root, 1.5)
+        M = bee.rig(root)["matrix"]
+        np.testing.assert_array_equal(bee.rig(root)["built_matrix"], M0)
+        np.testing.assert_allclose(np.array(root.matrix_world), M, atol=1e-5)
         np.testing.assert_allclose(bee.body_point(root, "thorax"), centre, atol=1e-9)
         np.testing.assert_allclose(bee.body_point(root, "head") - centre, (head - centre) @ (M @ np.linalg.inv(M0))[:3, :3].T,
                                    atol=1e-9)
         self.assertGreater(np.linalg.norm(bee.mouth_point(root) - centre), np.linalg.norm(mouth - centre))
+
+    def test_a_second_lengthen_replaces_the_first(self):
+        once, twice = self.queen("ChangeOnce"), self.queen("ChangeTwice")
+        bee.lengthen(once, 1.3)
+        bee.lengthen(twice, 1.8)
+        bee.lengthen(twice, 1.3)
+        np.testing.assert_array_equal(bee.world_matrix(twice), bee.world_matrix(once))
+        self.assertEqual(bee.rig(twice)["along"], 1.3)
+
+    def test_bend_tail_once_and_before_lengthen(self):
+        bent_twice = self.queen("ChangeBentTwice")
+        bee.bend_tail(bent_twice, 0.5, 80.0)
+        with self.assertRaisesRegex(ValueError, "bent already"):
+            bee.bend_tail(bent_twice, 0.5, 80.0)
+        long_first = self.queen("ChangeLongFirst")
+        bee.lengthen(long_first, 1.2)
+        with self.assertRaisesRegex(ValueError, "lengthened already"):
+            bee.bend_tail(long_first, 0.5, 80.0)
+        self.assertNotIn("bent", bee.rig(long_first))
 
     def test_bend_tail_moves_only_the_end_of_the_skin(self):
         import bpy
@@ -395,19 +461,23 @@ class ChangingBuilt(unittest.TestCase):
     def test_drop_fuzz(self):
         import bpy
         root = self.queen("ChangeFuzz")
-        bee.drop_fuzz(root)
+        self.assertEqual(bee.drop_fuzz(root), root)
         self.assertIsNone(bpy.data.objects.get("ChangeFuzz.fuzz"))
         with self.assertRaises(ValueError):
             bee.drop_fuzz(root)
 
     def test_milky_wings(self):
         root = self.queen("ChangeWings", lod=1, cell=0.1, fuzz_density=50.0)
-        film = bee.milky_wings([root], 0.1, "change-test.wing")
-        wings = [o for o in root.children if ".wing." in o.name]
+        clear = [o.data.materials[0] for o in root.children if ".wing." in o.name]
+        with self.assertRaises(ValueError):                         # a crowd bee among them: nothing changes
+            bee.milky_wings([root, self.queen("ChangeCrowd")], 0.1, "change-test.wing.crowd")
+        self.assertEqual([o.data.materials[0] for o in root.children if ".wing." in o.name], clear)
+        wings = bee.milky_wings([root], 0.1, "change-test.wing")
+        self.assertEqual(sorted(o.name for o in wings), sorted(o.name for o in root.children if ".wing." in o.name))
         self.assertEqual(len(wings), 4)
+        film = wings[0].data.materials[0]
+        self.assertEqual(film.name, "change-test.wing")
         self.assertTrue(all(o.data.materials[0] == film for o in wings))
-        with self.assertRaises(ValueError):
-            bee.milky_wings([self.queen("ChangeCrowd")], 0.1, "change-test.wing.crowd")
 
     def test_without_fuzz(self):
         from storybook3d.cast import swarm
