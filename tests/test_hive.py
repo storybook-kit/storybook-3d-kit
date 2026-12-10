@@ -197,14 +197,23 @@ class StateMaps(unittest.TestCase):
 
 
 class Wood(unittest.TestCase):
+    @staticmethod
+    def zones(m):
+        return sorted((round(n.inputs["From Min"].default_value, 5), round(n.inputs["From Max"].default_value, 5))
+                      for n in m.node_tree.nodes if n.label.startswith("hive.zone."))
+
     def test_soften_wood_widens_both_zone_switches(self):
         m = hive.mat_wood("soften-test.wood")
-        hive.soften_wood(m, 0.3)
-        got = sorted((round(n.inputs["From Min"].default_value, 5), round(n.inputs["From Max"].default_value, 5))
-                     for n in m.node_tree.nodes if n.label.startswith("hive.zone."))
-        self.assertEqual(got, [(0.1, 0.9), (1.1, 1.9)])
+        self.assertIs(hive.soften_wood(m, 0.3), m)
+        self.assertEqual(self.zones(m), [(0.1, 0.9), (1.1, 1.9)])
         with self.assertRaises(ValueError):
             hive.soften_wood(hive.mat_cap("soften-test.cap"))
+
+    def test_soften_wood_is_cumulative(self):
+        m = hive.mat_wood("soften-twice.wood")
+        hive.soften_wood(m, 0.3)
+        hive.soften_wood(m, 0.3)
+        self.assertEqual(self.zones(m), [(-0.2, 1.2), (0.8, 2.2)])
 
     def test_wax_join(self):
         sheet = small_sheet("join-test")

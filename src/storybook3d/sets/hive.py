@@ -371,7 +371,9 @@ def soften_wood(material, spread=0.3):
     """Widen the borders between the zones of a mat_wood material (the hollow's wall, the cut face, the bark) by
     `spread` either side. The zone is a number on each vertex and the shader switches over 0.2 of it, which draws
     the meshing grid as a row of teeth along the edge of a cut seen close; a wider range makes that edge a soft
-    band. Refuses a material without mat_wood's two zone switches."""
+    band. The material is changed in place, so every object that uses it changes, and a second call widens again
+    (two calls of 0.3 widen by 0.6 either side). Refuses a material without mat_wood's two zone switches. Returns
+    the material."""
     nodes = material.node_tree.nodes if material.node_tree else []
     zones = [next((n for n in nodes if n.bl_idname == "ShaderNodeMapRange" and n.label == label), None)
              for label in ("hive.zone.cut", "hive.zone.bark")]
@@ -380,6 +382,7 @@ def soften_wood(material, spread=0.3):
     for n in zones:
         lo, hi = n.inputs["From Min"].default_value, n.inputs["From Max"].default_value
         n.inputs["From Min"].default_value, n.inputs["From Max"].default_value = lo - spread, hi + spread
+    return material
 
 
 # ------------------------------------------------------------------------------------------------- cell contents
