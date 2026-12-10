@@ -9,7 +9,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | Path | Holds |
 |---|---|
 | `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings |
-| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)` |
+| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |

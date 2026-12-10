@@ -111,7 +111,9 @@ around it is over 14; busy cells grow 40 px; words keep 90 px inside the frame a
 is calm when at least 95 % of each page's words band is open.
 
 `storybook3d.frame` composes in canvas pixels: the world point at a pixel and depth, where a pixel's ray meets the
-ground, and the depth at which an object of a given size spans a given number of pixels.
+ground, and the depth at which an object of a given size spans a given number of pixels. `frame.Level` is a level
+camera as plain numbers (the eye, a lens or field of view, the horizon's row and the vanishing point's column), so a
+page can place everything by pixel and depth before it builds, then make the scene camera from the same numbers.
 
 ## The sample cast
 

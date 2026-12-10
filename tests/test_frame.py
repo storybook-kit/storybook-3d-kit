@@ -1,5 +1,6 @@
 """Camera mapping: storybook3d.frame and storybook3d.layout agree with each other and with Blender's projection,
-including lens shift."""
+including lens shift; frame.Level agrees with itself and with the camera it builds."""
+import math
 import unittest
 
 import bpy
@@ -38,6 +39,64 @@ class Frame(unittest.TestCase):
         self.assertAlmostEqual(float(p[2]), 0.0, places=6)
         np.testing.assert_allclose(frame.to_pixel(p)[0][0], (1600, 1200), atol=1e-3)
         self.assertIsNone(frame.on_plane(1600, 1590, z=1000.0))   # a ray going down never meets a plane above the camera
+
+
+class LevelCamera(unittest.TestCase):
+    SIZE = (3200, 1600)
+
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        r = bpy.context.scene.render
+        r.resolution_x, r.resolution_y, r.resolution_percentage = *self.SIZE, 100
+        # the vanishing point off the canvas's middle both ways, so both lens shifts are exercised
+        self.view = frame.Level((40.0, -300.0, 62.0), self.SIZE, fov=62.0, horizon=1090.0, centre=1300.0)
+
+    def test_point_and_pixel_round_trip(self):
+        px, py = np.array([0.0, 1300.0, 2450.0, 3199.0]), np.array([0.0, 1090.0, 1004.0, 1599.0])
+        depth = np.array([5.0, 18.0, 900.0, 9000.0])
+        p = self.view.point(px, py, depth)
+        self.assertEqual(p.shape, (4, 3))
+        xy, z = self.view.pixel(p)
+        np.testing.assert_allclose(xy, np.stack([px, py], -1), atol=1e-9)
+        np.testing.assert_allclose(z, depth, rtol=1e-12)
+        one, d = self.view.pixel(self.view.point(2450.0, 1004.0, 18.0))     # one point: (2,) and a number
+        self.assertEqual(one.shape, (2,))
+        np.testing.assert_allclose(one, (2450.0, 1004.0), atol=1e-9)
+        self.assertAlmostEqual(float(d), 18.0, places=12)
+
+    def test_horizon_row(self):
+        for depth in (10.0, 400.0, 20000.0):
+            xy, _ = self.view.pixel(self.view.eye + (0.0, depth, 0.0))
+            np.testing.assert_allclose(xy, (1300.0, 1090.0), atol=1e-9)       # the eye's level, straight ahead
+            g = self.view.on_ground(700.0, depth)
+            self.assertEqual(float(g[2]), 0.0)
+            self.assertAlmostEqual(float(self.view.pixel(g)[0][0]), 700.0, places=9)
+            self.assertGreater(float(self.view.pixel(g)[0][1]), 1090.0)        # the ground is below the horizon
+
+    def test_sizes(self):
+        v = self.view
+        self.assertAlmostEqual(v.ppu(v.depth(148.0)), 148.0, places=9)
+        a, b = v.point(1000.0, 900.0, 250.0), v.point(1000.0 + v.ppu(250.0), 900.0, 250.0)
+        self.assertAlmostEqual(float(b[0] - a[0]), 1.0, places=9)              # one unit across at that depth
+        self.assertAlmostEqual(v.lens, frame.lens_for(62.0), places=9)
+        same = frame.Level(v.eye, self.SIZE, lens=v.lens, horizon=1090.0, centre=1300.0)
+        self.assertAlmostEqual(same.k, v.k, places=6)
+        self.assertAlmostEqual(same.fov, 62.0, places=9)
+        self.assertAlmostEqual(v.k, 1600.0 / math.tan(math.radians(31.0)), places=9)
+        for bad in (dict(), dict(lens=50.0, fov=40.0)):
+            with self.assertRaises(ValueError):
+                frame.Level((0, 0, 0), self.SIZE, **bad)
+
+    def test_agrees_with_the_camera_it_builds(self):
+        cam = self.view.camera(clip=(0.5, 2e5))
+        bpy.context.view_layer.update()
+        self.assertIs(bpy.context.scene.camera, cam)
+        want = np.random.default_rng(2).uniform((0, 0, 10), (3200, 1600, 5000), (60, 3))   # pixel x, y and depth
+        a, za = frame.to_pixel(self.view.point(want[:, 0], want[:, 1], want[:, 2]))
+        np.testing.assert_allclose(a, want[:, :2], atol=1e-3)                  # Blender's matrices are 32-bit
+        np.testing.assert_allclose(za, want[:, 2], rtol=1e-6)
+        np.testing.assert_allclose(frame.to_world(2450.0, 1004.0, 18.0), self.view.point(2450.0, 1004.0, 18.0),
+                                   atol=1e-4)
 
 
 if __name__ == "__main__":
