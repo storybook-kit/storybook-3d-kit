@@ -59,8 +59,10 @@ class BuildOnly(unittest.TestCase):
             out = Path(d) / "tiny.png"
             self.assertEqual(run(BIN / "storybook3d", "render", SHOT, "--out", str(out), "--threads", "2").returncode, 0)
             rec = json.loads(out.with_suffix(".json").read_text())
+        self.assertEqual(rec["linked"], [])
         p = run(BIN / "storybook3d", "build", SHOT)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("linked:", p.stdout)
         self.assertIn(f"build sha256 {rec['build_sha256']}", p.stdout)
         for label, box in rec["layout"]["boxes"].items():
             self.assertIn(f"  {label}: {box}", p.stdout)
@@ -69,6 +71,11 @@ class BuildOnly(unittest.TestCase):
         p = run(BIN / "storybook3d", "build", SHOT, "--set", "bee_x=0")        # the bee in the fold strip
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("layout:", p.stdout)
+
+    def test_names_linked_lamps(self):
+        p = run(BIN / "storybook3d", "build", "tests/shots/linked.py")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("linked: key: lights only 'bee.only'", p.stdout)
 
     def test_no_camera_exits_2(self):
         p = subprocess.run([BIN / "storybook3d", "build", "tests/shots/nocamera.py"], cwd=ROOT, capture_output=True,

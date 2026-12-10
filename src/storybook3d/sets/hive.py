@@ -786,7 +786,9 @@ def hive_light(preset="glow", target=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), r
     reach       distance of the lamps from the target, in units (their power scales with its square)
     entrance    a hollow's entrance (Hollow.entrance) for the dawn shaft; without one the shaft is left out
     blockers    a collection: the back lamp is shadowed only by these objects (the combs and the bees), so in a
-                hollow it shines through the wood behind them
+                hollow it shines through the wood behind them. That links the lamp's shadow, and linked lamps gave
+                two different pictures from one build across fresh processes: tools/deliver.py refuses a page
+                with it, so a page leaves blockers out.
     level       multiplies every lamp; overrides: any key of the preset (key=0.4, glow=0.1, seen='#000000',
                 side=0.45 to bring the key from the viewer's right instead of the left, ...)
     Lamps made, by name: 'hive.key' (soft, above and to one side), 'hive.fill' (low, from the other side, no

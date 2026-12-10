@@ -6,6 +6,8 @@ Each record is the JSON that `storybook3d render` wrote beside a master PNG. A p
   the master PNG still hashes to the record's png_sha256;
   the record was verified byte-identical by `storybook3d verify` (its "verified" entry);
   its sources were committed when it was rendered (source.dirty is false);
+  its record's "linked" list is present and empty: no lamp's light or shadow is linked to a collection (a record
+    without the key was rendered before linking was recorded, and must be rendered again);
   the picture is 2:1 and at least 3000 x 1500.
 The master is encoded with Pillow's WebP encoder (lossy, quality 92, method 6, no metadata), which must be Pillow
 13.0.0 with libwebp 1.6.0 so the bytes are reproducible, and must come out at most 4,000,000 bytes.
@@ -112,6 +114,13 @@ def deliver(pid, rec_path, art, repo, problems):
         return None
     if rec["source"].get("dirty"):
         problems.append(f"{where}: rendered from uncommitted sources; commit and render again")
+        return None
+    if "linked" not in rec:
+        problems.append(f"{where}: the record does not say whether lamps are linked; render it again")
+        return None
+    if rec["linked"]:
+        problems.append(f"{where}: links lamps ({'; '.join(rec['linked'])}); across fresh processes linked lamps "
+                        "gave two different pictures from one build, so a delivered page has none")
         return None
     w, h = rec["size"]
     if w < 3000 or h < 1500 or abs(w / h - 2) > 0.01:

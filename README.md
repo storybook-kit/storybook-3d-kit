@@ -79,6 +79,10 @@ does and stops. It prints the build time, the build's sha256, the canvas and wor
 layout problems and the build's peak memory, and exits 0 with no layout problems, 1 with some and 2 when the shot
 adds no camera.
 
+`render` and `build` name every lamp whose light or shadow is linked to a collection (`linked: ...`), and `render`
+keeps the list in the record as `linked`. Across fresh processes linked lamps gave two different pictures from one
+build, so `tools/deliver.py` refuses a page that has any.
+
 ## Shots
 
 A shot is a Python module that defines `build(params)`, which builds the scene in an empty Blender file, and
