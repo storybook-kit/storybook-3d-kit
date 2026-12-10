@@ -1,5 +1,5 @@
-"""Outdoor light by time of day: a painted sky with a sun glow, haze and clouds, a sun lamp, a soft fill, and haze
-over distance.
+"""Outdoor light by time of day (a painted sky with a sun glow, haze and clouds, a sun lamp, a soft fill, and haze
+over distance), and the lamps a page aims itself.
 
     rig = light.outdoor("late_morning", sun_azimuth=235.0)
 
@@ -11,12 +11,24 @@ overridden by keyword). Each call makes:
   '<name>.sun'    a sun lamp with the preset's colour, strength and softness (angle), in the direction given by
                   sun_azimuth (a compass bearing in degrees: 0 is +Y, 90 is +X, 180 is -Y) and the elevation.
   '<name>.fill'   a faint shadowless sun from the opposite side at the sky's colour, lifting the shadow side.
-  lift(objects, toward)   a shadowless lamp linked to a few objects, to lift a trunk that sits in its crown's shade.
   haze        distance haze for the materials that ask for it: add_haze(material) mixes a material toward the
               horizon colour with distance from the camera (camera rays only), so far hedges and the house sit back.
 
 Clouds and the words band: `cloud_band` = (lowest, highest) elevation in degrees where clouds may appear. A spread
 keeps its words band calm by setting the highest elevation below the band (frame.ray gives the elevation of a pixel).
+
+Lamps a page aims itself, each set by what arrives on its axis, in the sun lamp's units (sun=) or as a share of a
+bright studio key (studio=, as sets.hive.LIGHT's levels):
+  lamp(name, at, to, color, size=, sun= or studio=, spread=)   a soft disc lamp
+  spot(name, at, to, color, sun= or studio=, cone=)             a spot lamp that lights only what is inside its cone
+The two take the same arguments in the same places. spread (lamp) and cone (spot) both say how wide the light
+opens, in degrees: a disc lamp's spread fades its edge, a spot's cone cuts it.
+  shade_lift(targets, amount)   no lamp: something that sits in shade and must still read (a trunk under its own
+                                crown) glows a little in its own colour
+Neither lamp is linked to objects. Linked lamps gave two different pictures from one build across fresh processes,
+and tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
+stands, how wide it opens and how far it is (its light falls off with the square of the distance). lift(objects,
+toward), a shadowless sun linked to the objects it lifts, is the older way to lift a trunk; pages use shade_lift.
 """
 import math
 from types import SimpleNamespace
@@ -55,6 +67,9 @@ PRESETS = {
         haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9", exposure=0.4),
 }
 HAZE_GROUP = "kit.haze"
+# watts per square unit of distance for a studio level of 1 (lamp(studio=1) at D units is a disc lamp of STUDIO * D**2
+# watts): on the lamp's axis that is a sun lamp of strength STUDIO / pi, about 6.4
+STUDIO = 20.0
 # how much of the sky's colour its light on the scene keeps (the camera still sees the full colour): below 1, white
 # things in shade stay a cool white instead of going blue
 SKY_LIGHT_SATURATION = 0.55
@@ -153,12 +168,160 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
     sun lamp without shadows that lights only `objects` (a list of objects, or a collection such as a tree's
     '<name>.wood'). toward: the direction from the objects to the lamp; strength is in the sun lamp's units.
     Returns the lamp. It is a linked lamp, and linked lamps gave two different pictures from one build across fresh
-    processes (HONEY-07), so tools/deliver.py refuses a page that uses it: a page lifts something in shade with a
-    little emission in that thing's own material instead."""
+    processes (HONEY-07), so tools/deliver.py refuses a page that uses it: a page uses shade_lift, which lifts with a
+    little emission in the thing's own materials and links nothing."""
     coll = objects if isinstance(objects, bpy.types.Collection) else kit.receivers_collection(f"{name}.receivers", objects)
     ob = kit.sun_light(name, toward, strength, color, 40.0, collection, receivers=coll)
     ob.data.use_shadow = False
     ob.data.specular_factor = 0.0
+    return ob
+
+
+def _materials(targets):
+    """The materials of `targets` (see shade_lift), each once, in the order first met."""
+    if isinstance(targets, (bpy.types.Material, bpy.types.Object, bpy.types.Collection)):
+        targets = [targets]
+    out = []
+    for t in targets:
+        if isinstance(t, bpy.types.Material):
+            found = [t]
+        elif isinstance(t, bpy.types.Object):
+            found = [slot.material for slot in t.material_slots if slot.material is not None]
+        elif isinstance(t, bpy.types.Collection):
+            found = _materials(sorted(t.all_objects, key=lambda o: o.name))
+        else:
+            raise TypeError(f"shade_lift: {t!r} is not a material, an object or a collection")
+        for m in found:
+            if m not in out:
+                out.append(m)
+    return out
+
+
+def _feed(tree, source, socket):
+    """Link `source` (an input socket) into `socket`: what is linked into it, or its own value."""
+    if source.is_linked:
+        tree.links.new(source.links[0].from_socket, socket)
+    else:
+        v = source.default_value
+        socket.default_value = tuple(v)[:len(socket.default_value)] if hasattr(v, "__len__") else v
+
+
+def shade_lift(targets, amount):
+    """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): every
+    Principled BSDF in the targets' materials emits its own base colour (what is linked into its base colour, when
+    something is) at `amount` times that colour, as a broad bounce of light would show it. amount, above 0: the
+    emission strength, a share of the base colour; at 1.0 the thing shows its own colour as fully as a sun lamp of
+    strength pi shining square on it would (0.3 is about a sun of 0.94). Paint, not a lamp: each
+    material is set not to be sampled as a light (emission_sampling "NONE"), so the lift costs nothing in noise or
+    memory, and nothing is linked.
+
+    targets: a material, an object (its material slots), a collection (the materials of all its objects, its child
+    collections' included, such as a tree's '<name>.wood'), or a list of these. Each material is lifted once, in the
+    order first met; a collection's objects are taken by name. Every object that shares a lifted material lifts too.
+    A shader that already emits (the apple tree's ember glow, or an earlier lift) keeps that and the lift is added
+    to it; its own glow is then not sampled as a light either. A second call on a material adds to the first (two
+    lifts of 0.2 make one of 0.4). Raises ValueError, before changing anything, for an amount not above 0 or a
+    material with no Principled BSDF in its node tree (node groups are not searched). Returns the materials lifted."""
+    if not amount > 0.0:
+        raise ValueError(f"shade_lift: amount must be above 0, not {amount}")
+    mats = _materials(targets)
+    for m in mats:
+        if not (m.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes)):
+            raise ValueError(f"shade_lift: material '{m.name}' has no Principled BSDF to lift")
+    for m in mats:
+        tree = m.node_tree
+        for n in [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]:
+            base, colour, strength = n.inputs["Base Color"], n.inputs["Emission Color"], n.inputs["Emission Strength"]
+            if not strength.is_linked and strength.default_value == 0.0:
+                _feed(tree, base, colour)
+                strength.default_value = amount
+                continue
+            own, lift, both = (tree.nodes.new("ShaderNodeVectorMath") for _ in range(3))
+            own.operation, lift.operation, both.operation = "SCALE", "SCALE", "ADD"
+            _feed(tree, colour, own.inputs[0])
+            _feed(tree, strength, own.inputs["Scale"])
+            _feed(tree, base, lift.inputs[0])
+            lift.inputs["Scale"].default_value = amount
+            tree.links.new(own.outputs[0], both.inputs[0])
+            tree.links.new(lift.outputs[0], both.inputs[1])
+            tree.links.new(both.outputs[0], colour)
+            for link in list(strength.links):
+                tree.links.remove(link)
+            strength.default_value = 1.0
+        m.cycles.emission_sampling = "NONE"
+    return mats
+
+
+# ------------------------------------------------------------------------------------------------- lamps a page aims
+
+
+def _on_axis(at, to, sun, studio, point):
+    """A lamp's power in watts for what arrives at `to` on its axis (see lamp and spot); point: a point or spot
+    lamp rather than a disc."""
+    if (sun is None) == (studio is None):
+        raise ValueError("give one of sun and studio: what arrives on the lamp's axis, in one of the two units")
+    level = sun if sun is not None else studio
+    if not level > 0.0:
+        raise ValueError(f"what arrives on the lamp's axis must be above 0, not {level}")
+    d = np.asarray(at, np.float64) - np.asarray(to, np.float64)
+    dd = float(d @ d)
+    if dd == 0.0:
+        raise ValueError("a lamp cannot stand on the point it is aimed at")
+    # a disc lamp of P watts gives on its axis what a sun lamp of P / (pi D**2) gives, a point or spot lamp what a
+    # disc lamp of P / 4 gives (Cycles 5.3, measured against a sun lamp on a white plane)
+    if studio is not None:
+        return (4.0 * STUDIO * dd * studio) if point else (STUDIO * dd * studio)
+    return (4.0 * math.pi * dd * sun) if point else (sun * math.pi * dd)
+
+
+def lamp(name, at, to, color=(1.0, 1.0, 1.0), *, size, sun=None, studio=None, spread=180.0, glossy=True, specular=1.0,
+         camera=False, collection=None):
+    """A soft disc lamp `size` units across at `at`, aimed at `to`, set by what arrives at `to` on its axis. Give one
+    of:
+      sun     in the sun lamp's units: what a sun lamp of this strength gives a surface square to it (a disc lamp of
+              sun * pi * D**2 watts, D units off);
+      studio  a share of a bright studio key, as sets.hive.LIGHT's levels are (STUDIO * D**2 * studio watts; a level
+              of 1 is a sun of about 6.4).
+    spread: how wide the light opens, in degrees, above 0 and up to 180 (spot's cone is the same idea). Cycles keeps a disc lamp's power when its spread narrows, which makes it brighter on its axis by
+    tan(s) / (tan(s) - s) for half the spread s (about 54 times at 27 degrees); the power is divided by that, so what
+    arrives on the axis does not depend on the spread (within 4 % down to 27 degrees, measured). glossy: whether
+    shiny surfaces see the lamp (its highlight and its image); specular: the lamp's specular factor; camera: whether
+    the camera sees its disc (Blender's default for a lamp: no). Not linked to objects (see the module docstring).
+    Returns the lamp object."""
+    if not 0.0 < spread <= 180.0:
+        raise ValueError(f"spread must lie in (0, 180] degrees, not {spread}")
+    power = _on_axis(at, to, sun, studio, point=False)
+    h = math.radians(spread) / 2.0
+    gain = 1.0 if spread > 179.0 else math.tan(h) / (math.tan(h) - h)
+    ob = kit.area_light(name, tuple(float(v) for v in at), tuple(float(v) for v in to), size, power / gain, color,
+                        collection=collection, spread=spread, specular=specular, glossy=glossy)
+    ob.visible_camera = camera
+    return ob
+
+
+def spot(name, at, to, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, cone=30.0, blend=0.5, soft=0.0, glossy=True,
+         specular=1.0, camera=False, collection=None):
+    """A spot lamp at `at` aimed at `to` that lights only what is inside its cone, `cone` degrees across with its
+    edge faded over the share `blend` of it (cone above 0 and up to 180, as lamp's spread; blend from 0 to 1), set by
+    what arrives at `to` on its axis in the units lamp() takes: sun
+    (a spot of 4 pi D**2 sun watts, D units off) or studio (4 STUDIO D**2 studio watts). A point or spot lamp of P
+    watts gives on its axis what a disc lamp of P / 4 gives. soft: the lamp's radius in units (the softness of its
+    shadows). glossy, specular, camera: as lamp() takes them.
+
+    Cycles masks every ray from the lamp's sphere by its own angle to the axis, so the radius blurs the cone: at the
+    distance D only what is within D tan(cone / 2) - soft of the axis gets the whole lamp, and the light ends at
+    D tan(cone / 2) + soft. A lamp whose radius is as large as its cone's reach lights its target with a share of
+    what was asked and spills far outside the cone. Not linked to objects (see the module docstring). Returns the
+    lamp object."""
+    if not 0.0 < cone <= 180.0:
+        raise ValueError(f"cone must lie in (0, 180] degrees, not {cone}")
+    if not 0.0 <= blend <= 1.0:
+        raise ValueError(f"blend must lie in [0, 1], not {blend}")
+    if soft < 0.0:
+        raise ValueError(f"soft must not be below 0, not {soft}")
+    ob = kit.spot_light(name, tuple(float(v) for v in at), tuple(float(v) for v in to),
+                        _on_axis(at, to, sun, studio, point=True), color, cone, blend, soft, collection, specular, glossy)
+    ob.visible_camera = camera
     return ob
 
 

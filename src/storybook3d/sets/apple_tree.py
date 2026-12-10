@@ -25,8 +25,9 @@ Objects a shot may need, by name (all children of the root empty '<name>'):
   '<name>.entrance'   an empty at the centre of the entrance, level with its lip: +Z points out of the tree, +Y up the
                       trunk, +X round it (to the right when facing the tree). Focus target; guards stand round it.
   '<name>.glow'       the warm lamp inside the hollow (only when glow > 0)
-  '<name>.wood'       a collection of the trunk, limbs and twigs, for light linking (light.lift: a trunk under its
-                      own crown sits in shade)
+  '<name>.wood'       a collection of the trunk, limbs and twigs: a trunk under its own crown sits in shade, and
+                      light.shade_lift(tree.wood, amount) lifts it with a little glow in its own colour (its
+                      materials '<name>.bark' and '<name>.twig', so whatever else wears them lifts too)
   '<name>.canopy.*', '<name>.apples.*', '<name>.petals.*'   the instanced sprays, apples and loose petals
 The returned Tree also has on_bark(a, b): the world point and outward normal on the bark `a` units to the right of
 the entrance and `b` units above it, for standing a bee on the trunk.

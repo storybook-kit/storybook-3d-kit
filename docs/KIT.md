@@ -9,7 +9,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | Path | Holds |
 |---|---|
 | `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings |
-| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)` |
+| `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
@@ -17,7 +17,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands |
 | `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`), and `eyes.py`, the painted catchlights both use |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
-| `src/storybook3d/light.py` | lighting presets by time of day and place |
+| `src/storybook3d/light.py` | lighting presets by time of day and place; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
 | `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page |
 

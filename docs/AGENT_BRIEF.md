@@ -10,7 +10,8 @@ Run every command from the repository's root. The kit is the Python package
   look), `FACTS.md`, `manuscript.md`.
 - `src/storybook3d/core.py`: geometry (`Geo`, `tube`, `uv_sphere`, `grid`, `sd_*`, `smin`, `surface_nets`),
   `hair_object`, `scatter` (geometry-nodes instancing), the `Nodes` shader helper and materials, lights (`area_light`
-  with light linking, `sun_light`), `camera`, `depth_of_field`, `studio_world`, `sky_world`, `look`,
+  and `sun_light`, which can link, and `spot_light`, which links nothing; a page links none, and aims its lamps
+  with `light.lamp` and `light.spot`), `camera`, `depth_of_field`, `studio_world`, `sky_world`, `look`,
   `cycles_quality`. Reuse it.
 - `src/storybook3d/cli.py` docstring: what a shot module defines (`build(params)`, `SIZE`, `SAMPLES`, `WORDS`,
   `SPREAD`, `key_objects()`).

@@ -31,6 +31,7 @@ import numpy as np
 
 from .. import core as kit
 from ..core import Geo, lin, smoothstep, unit
+from ..light import STUDIO      # watts per square unit of distance for a level of 1.0
 
 # ------------------------------------------------------------------------------------------------- constants
 
@@ -732,7 +733,6 @@ LIGHT = {
                   back_color=(1.0, 0.5, 0.2), ambient=0.004, ambient_color="#ff8a30", glow=0.22, side=-0.45, shaft=0.0, haze=0.0,
                   shaft_color=(1.0, 0.7, 0.4), bark=0.0, spill=0.0, seen="#060302"),
 }
-STUDIO = 20.0     # watts per square unit of distance for a level of 1.0
 
 
 def hive_world(ambient="#ff9d3c", strength=0.02, seen="#0d0704"):

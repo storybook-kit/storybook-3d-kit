@@ -46,7 +46,7 @@ def build(params):
         _trees.append(apple_tree.make_tree(location=(x, 0.0, 0.0), season=season, seed=g("tree_seed", 10),
                                            entrance_azimuth=g("entrance_azimuth", -72.0), detail=g("detail", "near"),
                                            glow=g("glow", 0.0), name=f"tree.{season}", ground_z=26.0))
-        light.lift(_trees[-1].wood, (-0.3, -0.8, 0.5), g("lift", 1.3), name=f"lift.{season}")
+        light.shade_lift(_trees[-1].wood, g("lift", 0.24))         # each trunk sits in its crown's shade
     kit.camera("camera", tuple(eye), tuple(target), lens=lens, clip=(20.0, 200000.0))
 
 

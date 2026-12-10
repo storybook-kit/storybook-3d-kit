@@ -45,7 +45,7 @@ def build(params):
                                       # the hole is larger than life (6.4 cm) so the entrance reads from across the lawn
                                       entrance_radius=g("entrance_radius", 16.0)))
     if _g.tree:                                                                     # the trunk sits in its crown's shade: lift it
-        light.lift(_g.tree.wood, kit.unit(eye - _g.regions["tree"].base + np.array([2500.0, 0.0, 2500.0])), g("lift", 1.3))
+        light.shade_lift(_g.tree.wood, g("lift", 0.3))
     cam = kit.camera("camera", tuple(eye), tuple(target), lens=lens, clip=(20.0, 200000.0))
     cam.data.shift_y = shift
     kit.depth_of_field(cam, float(g("focus", 5200.0)), g("lens_radius", 1.2))
