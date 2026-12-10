@@ -1,4 +1,5 @@
-"""Changing what is already built: materials made darker, plainer, rescaled or lifted, and painted shadow.
+"""Changing what is already built: materials made darker, plainer, rescaled, lifted or cut to a window, and painted
+shadow.
 
     shading.darken(mats["wax"], (0.30, 0.21, 0.14))
     shading.shade_by(mats["wax"])                         # once the objects are placed and the view layer updated:
@@ -14,6 +15,11 @@ Built materials, changed in place:
 Each changes the material datablock itself, not a copy: every object that uses the material changes with it, and a
 second call adds to the first. A page that builds its own materials calls each once per material; a copy would only
 rename the material and duplicate it.
+
+Cut-ins, for a picture shown inside a window on the page (a flower as a bee sees it, in a cell of comb):
+  cell_outline(apothem)                 a six-sided cell's outline, its corners rounded, as points
+  seen_through(material, name, view, px, py, apothem)
+                                        a copy of a material that shows only inside that cell round a canvas pixel
 
 Painted shadow, for a shadow no lamp in the scene may throw (a lamp there would light what casts it far more than
 what receives it):
@@ -193,6 +199,73 @@ def shade_by(material, instancer=False, attribute="dark"):
     tree.links.new(black.outputs[0], mix.inputs[2])
     tree.links.new(mix.outputs[0], surface)
     return material
+
+
+# ------------------------------------------------------------------------------------------------- cut-ins
+
+
+def cell_outline(apothem, n=240, power=8.0):
+    """A six-sided cell's outline, a corner up and its corners rounded: n points (x right, z up) round the origin, on
+    the curve where the `power`-norm of a point's distances along the cell's three axes (0, 60 and 120 degrees) equals
+    `apothem`, its half width. The higher the power, the sharper the corners. seen_through cuts the same shape."""
+    th = np.arange(n) * 2.0 * math.pi / n
+    r = apothem / sum(np.abs(np.cos(th - a)) ** power for a in (0.0, math.pi / 3, 2 * math.pi / 3)) ** (1.0 / power)
+    return np.stack([r * np.cos(th), r * np.sin(th)], 1)
+
+
+def seen_through(material, name, view, px, py, apothem, power=8.0):
+    """A copy of a built material, named `name`, that shows only inside a window on the canvas: the six-sided
+    opening of cell_outline(apothem, power=power), `apothem` pixels in half width round canvas pixel (px, py), as the
+    level camera `view` (a frame.Level) sees it. A point is kept when the line from it to the eye crosses the canvas
+    inside the opening, whatever its depth, and is clear everywhere else (no picture, no shadow): what a cut-in shows
+    ends at its frame. The copy is not sampled as a lamp, so what glows in it still shows and still lights what is
+    near it by bounced light. The material itself is left as it was. Raises ValueError, before copying, for a
+    material whose output has nothing in its Surface. Returns the copy."""
+    tree = material.node_tree
+    found = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None) if tree else None
+    if found is None or not found.inputs["Surface"].links:
+        raise ValueError(f"seen_through: {material.name} has no surface to cut")
+    m = material.copy()
+    m.name = name
+    t = m.node_tree
+    out = next(n for n in t.nodes if n.type == "OUTPUT_MATERIAL")
+    src = out.inputs["Surface"].links[0].from_socket
+
+    def math_(op, a, b=None):
+        n = t.nodes.new("ShaderNodeMath")
+        n.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, bpy.types.NodeSocket):
+                t.links.new(v, n.inputs[i])
+            else:
+                n.inputs[i].default_value = float(v)
+        return n.outputs[0]
+
+    rel = t.nodes.new("ShaderNodeVectorMath")
+    rel.operation = "SUBTRACT"
+    t.links.new(t.nodes.new("ShaderNodeNewGeometry").outputs["Position"], rel.inputs[0])
+    rel.inputs[1].default_value = tuple(float(c) for c in view.eye)
+    sep = t.nodes.new("ShaderNodeSeparateXYZ")
+    t.links.new(rel.outputs[0], sep.inputs[0])
+    to_canvas = math_("DIVIDE", view.k / apothem, sep.outputs["Y"])     # pixels per unit at its depth, in half widths
+    qx = math_("SUBTRACT", math_("MULTIPLY", sep.outputs["X"], to_canvas), (px - view.centre) / apothem)
+    qz = math_("SUBTRACT", math_("MULTIPLY", sep.outputs["Z"], to_canvas), (view.horizon - py) / apothem)
+    half, rest = math_("MULTIPLY", qx, 0.5), math_("MULTIPLY", qz, math.sqrt(0.75))
+    total = None
+    for d in (qx, math_("ADD", half, rest), math_("SUBTRACT", rest, half)):
+        p = math_("POWER", math_("ABSOLUTE", d), power)
+        total = p if total is None else math_("ADD", total, p)
+    inside = math_("LESS_THAN", total, 1.0)
+    clear = t.nodes.new("ShaderNodeBsdfTransparent")
+    mix = t.nodes.new("ShaderNodeMixShader")
+    t.links.new(inside, mix.inputs[0])
+    t.links.new(clear.outputs[0], mix.inputs[1])
+    t.links.new(src, mix.inputs[2])
+    t.links.new(mix.outputs[0], out.inputs["Surface"])
+    m.cycles.emission_sampling = "NONE"
+    return m
 
 
 # ------------------------------------------------------------------------------------------------- painted shadow

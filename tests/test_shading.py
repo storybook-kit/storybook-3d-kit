@@ -1,13 +1,14 @@
 """shading: built materials changed in place (darken, scale_subsurface, rescale_materials, lift, shade_by), what each
 refuses and returns; painted shadow (what a Silhouette hides, the share of a lamp it keeps from a point, and the
 attributes paint_dark and shade_under write, a second time included)."""
+import math
 import unittest
 
 import bpy
 import numpy as np
 
 from storybook3d import core as kit
-from storybook3d import shading
+from storybook3d import frame, shading
 
 
 def principled(name, **inputs):
@@ -106,6 +107,72 @@ class BuiltMaterials(unittest.TestCase):
             shading.lift([flat], 0.3)
         with self.assertRaisesRegex(ValueError, "^glow: material 'shading-test.lift.flat'"):
             shading.lift([flat], 0.3, who="glow")
+
+
+def evaluate(socket, position):
+    """The value a cut-in's nodes give at a world position: the few node kinds seen_through builds, evaluated as
+    Blender does."""
+    n = socket.node
+    if n.bl_idname == "ShaderNodeNewGeometry":
+        return np.asarray(position, np.float64)
+
+    def given(i):
+        s = n.inputs[i]
+        if s.links:
+            return evaluate(s.links[0].from_socket, position)
+        v = s.default_value
+        return np.array(v[:], np.float64) if hasattr(v, "__len__") else float(v)
+    if n.bl_idname == "ShaderNodeVectorMath":
+        assert n.operation == "SUBTRACT"
+        return given(0) - given(1)
+    if n.bl_idname == "ShaderNodeSeparateXYZ":
+        return float(given(0)["XYZ".index(socket.name)])
+    assert n.bl_idname == "ShaderNodeMath", n.bl_idname
+    ops = {"ADD": lambda a, b: a + b, "SUBTRACT": lambda a, b: a - b, "MULTIPLY": lambda a, b: a * b,
+           "DIVIDE": lambda a, b: a / b, "POWER": lambda a, b: a ** b, "ABSOLUTE": lambda a, b: abs(a),
+           "LESS_THAN": lambda a, b: float(a < b)}
+    return ops[n.operation](given(0), given(1))
+
+
+class CutIns(unittest.TestCase):
+    def test_cell_outline_six_sided_a_corner_up(self):
+        pts = shading.cell_outline(10.0, 360, 8.0)
+        self.assertEqual(pts.shape, (360, 2))
+        axes = np.array([[math.cos(a), math.sin(a)] for a in (0.0, math.pi / 3, 2 * math.pi / 3)])
+        np.testing.assert_allclose(np.sum(np.abs(pts @ axes.T) ** 8.0, 1) ** (1 / 8.0), 10.0, rtol=1e-9)
+        r = np.hypot(pts[:, 0], pts[:, 1])
+        np.testing.assert_allclose(r, np.roll(r, 60), rtol=1e-9)                     # the same every 60 degrees
+        self.assertGreater(r[90], r[0])                                             # a corner up, a flat to the side
+        self.assertGreater(r[0], 9.9)
+        self.assertGreater(shading.cell_outline(10.0, 360, 40.0)[90, 1], r[90])      # a higher power, a sharper corner
+
+    def test_seen_through_keeps_what_the_eye_sees_inside_the_cell(self):
+        m = principled("shading-test.cut", **{"Base Color": (0.5, 0.4, 0.2, 1.0)})
+        before = len(m.node_tree.nodes)
+        view = frame.Level((3.0, -40.0, 12.0), (3200, 1600), fov=48.0, horizon=900.0)
+        cut = shading.seen_through(m, "shading-test.cut.window", view, 2600.0, 700.0, 150.0)
+        self.assertEqual(cut.name, "shading-test.cut.window")
+        self.assertIsNot(cut, m)
+        self.assertEqual(len(m.node_tree.nodes), before)                            # the material as it was
+        mix = node(cut, "ShaderNodeOutputMaterial").inputs["Surface"].links[0].from_node
+        self.assertEqual(mix.bl_idname, "ShaderNodeMixShader")
+        self.assertEqual(mix.inputs[1].links[0].from_node.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertEqual(mix.inputs[2].links[0].from_node.bl_idname, "ShaderNodeBsdfPrincipled")
+        self.assertEqual(cut.cycles.emission_sampling, "NONE")
+        inside = mix.inputs[0].links[0].from_socket
+        for depth in (20.0, 300.0, 9000.0):                                         # whatever its depth
+            for dx, dy, want in ((0.0, 0.0, 1.0), (140.0, 0.0, 1.0), (160.0, 0.0, 0.0), (0.0, -150.0, 1.0),
+                                 (0.0, -185.0, 0.0), (-100.0, 120.0, 0.0), (-60.0, 80.0, 1.0)):
+                at = view.point(2600.0 + dx, 700.0 + dy, depth)
+                self.assertEqual(evaluate(inside, at), want, (depth, dx, dy))
+
+    def test_seen_through_refuses_a_material_with_no_surface(self):
+        m, _ = kit.material("shading-test.cut.empty")
+        view = frame.Level((0.0, 0.0, 0.0), (3200, 1600), fov=48.0)
+        count = len(bpy.data.materials)
+        with self.assertRaisesRegex(ValueError, "^seen_through: shading-test.cut.empty has no surface"):
+            shading.seen_through(m, "shading-test.cut.empty.window", view, 1600.0, 800.0, 100.0)
+        self.assertEqual(len(bpy.data.materials), count)
 
 
 class PaintedShadow(unittest.TestCase):

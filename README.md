@@ -161,8 +161,9 @@ builds a white clover head floret by floret (its look a `flora.CloverBall`), `be
 it, `bee.grains` makes loose pollen and `bee.dust_on` shakes it onto the head, `eyes.aimed_glints` paints
 catchlights where the page aims them, and `core.mat_clear_glass` is the clear glass of a lens or of a dome over an
 eye. `flora.make_hero("borage", stars=1)` is one borage flower on its stalk, and `flora.nectar_guides` paints a
-bee's-eye flower's stripes again, dark enough to read where its glow would wash them out. `books/honey/SHOTS.md` plans
-the book's fifteen spreads, and `books/honey/` holds the finished pages' shot modules.
+bee's-eye flower's stripes again, dark enough to read where its glow would wash them out. `shading.seen_through` shows
+a thing only inside a six-sided window on the canvas, for a cut-in. `books/honey/SHOTS.md` plans the book's fifteen
+spreads, and `books/honey/` holds the finished pages' shot modules.
 
 ## Layout
 
