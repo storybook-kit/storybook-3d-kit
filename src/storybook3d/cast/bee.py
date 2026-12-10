@@ -61,6 +61,7 @@ EYE = "#2a1a12"
 EYE_GLOW = "#6b3312"
 MOUTH = "#6e2f10"
 TONGUE = "#a2491f"
+VEIN = "#2e2015"
 FUZZ_TIP = "#e9b05e"
 WAX = "#f6ecc6"
 NECTAR = "#f7c552"
@@ -86,7 +87,11 @@ KINDS = {
     # on the page. antenna_width: thickness factor of both antennae and their beads. wear: nicks cut into the wing
     # outlines. bald: worn shiny patch on the thorax. queen: long tapering abdomen. size: overall scale. fuzz_len /
     # fuzz_bright: fuzz length factor and brightness shift. hue (-1 pale .. +1 deep) and value tone the amber. vary:
-    # seeded variation of size, hue, value and fuzz.
+    # seeded variation of size, hue, value and fuzz. vein_width: thickness factor of the wing veins (not the edge
+    # vein); vein_color and vein_alpha their colour and how much of it is there (1 opaque; a close look at a wing
+    # wants about 0.7 width, a warm brown and 0.4); rim_alpha, when given, draws the edge vein apart at its own
+    # alpha (a little above vein_alpha keeps the outline). The defaults are the near-black opaque veins. A crowd bee
+    # (lod 2) takes vein_width and vein_color and leaves the two alphas out: its veins are a pixel or less.
     "clover": dict(curl=True, fuzz_bright=0.04),
     "marigold": dict(wear=1.0, bald=1.0, fuzz_len=0.9, fuzz_bright=-0.07, hue=0.25, value=0.96),
     "queen": dict(queen=1.0, size=1.13, hue=0.35),
@@ -95,7 +100,8 @@ KINDS = {
 }
 DESIGN = dict(curl=False, curl_radius=CURL_R, antenna_width=1.0,
               wear=0.0, bald=0.0, queen=0.0, size=1.0,
-              fuzz_len=1.0, fuzz_bright=0.0, hue=0.0, value=1.0, vary=0.0)
+              fuzz_len=1.0, fuzz_bright=0.0, hue=0.0, value=1.0, vary=0.0,
+              vein_width=1.0, vein_color=VEIN, vein_alpha=1.0, rim_alpha=None)
 
 DEFAULT_POSE = dict(
     pitch=16.0,        # nose up, degrees (relative to the surface when standing)
@@ -233,7 +239,9 @@ def expression(name="neutral", **over):
 def design_for(kind, seed=7, **over):
     """The design numbers of a kind; a worker's vary with the seed. `over` replaces any of them after that
     variation, so a number given is the number used. vary belongs to the kind (a bee that varies is a "worker");
-    curl_radius needs a kind that curls, or curl=True; curl_radius and antenna_width must be above 0."""
+    curl_radius needs a kind that curls, or curl=True; curl_radius, antenna_width and vein_width must be above 0;
+    vein_alpha and rim_alpha (when given) lie in (0, 1]; vein_color is a "#rrggbb" colour. A crowd bee (lod 2)
+    ignores vein_alpha and rim_alpha."""
     unknown = sorted(set(over) - set(DESIGN))
     if unknown:
         raise ValueError(f"unknown design numbers {unknown}; known: {sorted(DESIGN)}")
@@ -247,10 +255,27 @@ def design_for(kind, seed=7, **over):
     d.update(over)
     if "curl_radius" in over and not d["curl"]:
         raise ValueError(f"curl_radius does nothing on a {kind} without curl=True")
-    for k in ("curl_radius", "antenna_width"):
+    for k in ("curl_radius", "antenna_width", "vein_width"):
         if not d[k] > 0:
             raise ValueError(f"{k} must be above 0, not {d[k]}")
+    _check_alpha("vein_alpha", d["vein_alpha"])
+    _check_alpha("rim_alpha", d["rim_alpha"], optional=True)
+    if not _is_hex(d["vein_color"]):
+        raise ValueError(f'vein_color must be a "#rrggbb" colour, not {d["vein_color"]!r}')
     return d
+
+
+def _check_alpha(name, value, optional=False):
+    """An alpha design number lies in (0, 1]; an optional one may also be None."""
+    if value is None and optional:
+        return
+    if value is None or not 0.0 < value <= 1.0:
+        raise ValueError(f"{name} must lie in (0, 1], not {value}")
+
+
+def _is_hex(c):
+    """Whether c is a "#rrggbb" colour, the form core.lin reads."""
+    return isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(h in "0123456789abcdefABCDEF" for h in c[1:])
 
 
 def _resolve(pose_spec, expr_spec, design, seed):
@@ -946,9 +971,18 @@ def wing_matrix(kind, side, raise_deg, sweep_deg, twist_deg, droop_deg=0.0):
     return frame(hinge, R)
 
 
-def wing_geo(kind, side, wear=0.0, detail=(44, 12), vein_sides=6, cross_veins=True, rim=True):
+def wing_geo(kind, side, wear=0.0, detail=(44, 12), vein_sides=6, cross_veins=True, rim=True, vein_width=1.0):
     """One wing in its own hinge frame: the membrane sheet (with 'uvw') and the veins plus outline rim. With wear
-    the outline is really cut: V nicks in the trailing edge, a chewed tip, veins stopping at the cuts."""
+    the outline is really cut: V nicks in the trailing edge, a chewed tip, veins stopping at the cuts. vein_width
+    scales the veins' thickness, not the rim's."""
+    sheet, veins, edge = wing_parts(kind, side, wear, detail, vein_sides, cross_veins, rim, vein_width)
+    tubes = veins + ([edge] if edge is not None else [])
+    return sheet, (_merge(tubes) if tubes else None)
+
+
+def wing_parts(kind, side, wear=0.0, detail=(44, 12), vein_sides=6, cross_veins=True, rim=True, vein_width=1.0):
+    """wing_geo's parts kept apart: the sheet, the list of vein tubes, and the rim tube (None without rim), so that
+    the rim can wear its own material."""
     length, chord = WING_SIZE[kind]
     cuts = wing_cuts(kind, side, wear) if wear > 0 else None
     fn = wing_surface(length, chord, cuts)
@@ -966,7 +1000,8 @@ def wing_geo(kind, side, wear=0.0, detail=(44, 12), vein_sides=6, cross_veins=Tr
                 continue
             uv = uv[:stop]
         path = fn0(uv[:, 0], uv[:, 1])
-        veins.append(kit.tube(path, 0.8 * r * (1.0 - 0.45 * np.linspace(0, 1, len(path))), vein_sides))
+        veins.append(kit.tube(path, 0.8 * r * vein_width * (1.0 - 0.45 * np.linspace(0, 1, len(path))), vein_sides))
+    edge = None
     if rim:
         k = 40 if not cuts else 260
         e = np.linspace(0, 1, k)
@@ -975,14 +1010,14 @@ def wing_geo(kind, side, wear=0.0, detail=(44, 12), vein_sides=6, cross_veins=Tr
             edge.append(np.stack([np.ones(24), np.linspace(0, 1, 24)], 1))
         edge.append(np.stack([e[::-1], np.ones(k)], 1))
         edge = np.concatenate(edge)
-        veins.append(kit.tube(fn(edge[:, 0], edge[:, 1]), 0.0075 if vein_sides > 3 else 0.009, vein_sides))
-    veins = _merge(veins) if veins else None
+        edge = kit.tube(fn(edge[:, 0], edge[:, 1]), 0.0075 if vein_sides > 3 else 0.009, vein_sides)
     if side == "R":
         mirror = np.diag([-1.0, 1.0, 1.0])
+        flip = lambda g: Geo(g.verts @ mirror, g.quads[:, ::-1], g.tris[:, ::-1])
         sheet = Geo(sheet.verts @ mirror, sheet.quads[:, ::-1], attrs=sheet.attrs)
-        if veins is not None:
-            veins = Geo(veins.verts @ mirror, veins.quads[:, ::-1], veins.tris[:, ::-1])
-    return sheet, veins
+        veins = [flip(v) for v in veins]
+        edge = flip(edge) if edge is not None else None
+    return sheet, veins, edge
 
 
 def wing_angles(pose, kind, side):
@@ -1124,7 +1159,7 @@ def materials(name, pollen_color=POLLEN_YELLOW, lod=0, eye_r=EYE_R, face=None):
         "tongue": kit.mat_soft(f"{name}.tongue", TONGUE, rough=0.3, sss=0.4, sss_scale=0.04, spec=0.5, coat=0.3),
         "wing": kit.mat_wing(f"{name}.wing", tint=(0.93, 0.95, 0.97, 1.0), sheen_mix=0.3, reflect=(0.07, 0.4), glow=0.16),
         "ghost": mat_wing_ghost(f"{name}.ghost", 0.22),
-        "vein": kit.mat_soft(f"{name}.vein", "#2e2015", rough=0.4, spec=0.4),
+        "vein": mat_vein(f"{name}.vein"),
         "fuzz": kit.mat_fuzz(f"{name}.fuzz"),
         "dust": kit.mat_soft(f"{name}.dust", _pollen_rgba(pollen_color), rough=0.7, sss=0.6, sss_scale=0.03, spec=0.2),
         "pellet": kit.mat_soft(f"{name}.pellet", _pollen_rgba(pollen_color, 1.0), rough=0.75, sss=0.7, sss_scale=0.06,
@@ -1141,6 +1176,18 @@ def root_matrix(pose, location=(0, 0, 0), normal=(0, 0, 1), heading=None, scale=
         return frame(location, rot("z", pose["yaw"]) @ Rb * scale), Rb
     S = surface_basis(normal, pose["yaw"], heading)
     return frame(np.asarray(location, np.float64) + S[:, 2] * ground * scale, S @ Rb * scale), Rb
+
+
+def mat_vein(name, color=VEIN, alpha=1.0):
+    """Wing veins: the plain opaque vein at alpha 1, else one colour with only `alpha` of it there (a ray through a
+    vein meets it twice, so 0.4 reads as about 0.64)."""
+    if alpha >= 1.0:
+        return kit.mat_soft(name, color, rough=0.4, spec=0.4)
+    m, N = kit.material(name)
+    ink = N.principled(**{"Base Color": lin(color), "Roughness": 0.4, "Specular IOR Level": 0.4})
+    clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (1, 1, 1, 1)})
+    N.output(N.new("ShaderNodeMixShader", inputs={0: alpha, 1: clear.outputs[0], 2: ink.outputs[0]}).outputs[0])
+    return m
 
 
 def _flat(geo, color, gloss=0.0):
@@ -1173,10 +1220,11 @@ def _crowd_objects(name, coll, parent, mats, body, geo, legs, pellets, pose, des
         parts.append(_flat(tongue_geo(body, pose["tongue"], pose["tongue_dir"], 4).transformed(body.H), TONGUE, 0.6))
     wings, ghosts = [], []
     for kind, side, Mw, ghost in wing_set(pose):
-        sheet, veins = wing_geo(kind, side, design["wear"], L["wing"], L["vein"], cross_veins=False, rim=not ghost)
+        sheet, veins = wing_geo(kind, side, design["wear"], L["wing"], L["vein"], cross_veins=False, rim=not ghost,
+                                vein_width=design["vein_width"])
         (ghosts if ghost else wings).append(sheet.transformed(Mw))
         if veins is not None and not ghost:
-            parts.append(_flat(veins.transformed(Mw), "#2e2015"))
+            parts.append(_flat(veins.transformed(Mw), design["vein_color"]))
     obs = []
     mesh = _merge(parts)
     bake = (lambda g: g.transformed(M)) if M is not None else (lambda g: g)
@@ -1310,14 +1358,23 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
                         curve_attrs={"root_col": np.concatenate([col, np.ones((n, 1))], 1),
                                      "tip_col": np.concatenate([tip, np.ones((n, 1))], 1)})
     ghosts = []
+    plain = design["vein_color"] == VEIN and design["vein_alpha"] == 1.0
+    vein_m = mats["vein"] if plain else mat_vein(f"{name}.vein.drawn", design["vein_color"], design["vein_alpha"])
+    apart = design["rim_alpha"] is not None
+    rim_m = mat_vein(f"{name}.rim", design["vein_color"], design["rim_alpha"]) if apart else None
     for kind_w, side, Mw, ghost in wing_set(pose):
-        sheet, veins = wing_geo(kind_w, side, design["wear"], L["wing"], L["vein"], rim=not ghost)
+        sheet, veins, edge = wing_parts(kind_w, side, design["wear"], L["wing"], L["vein"], rim=not ghost,
+                                        vein_width=design["vein_width"])
         if ghost:
             ghosts.append(sheet.transformed(Mw))
             continue
         ob = sheet.to_object(f"{name}.wing.{kind_w}.{side}", collection, root, mats["wing"], matrix=Mw)
-        if veins is not None:
-            veins.to_object(f"{name}.veins.{kind_w}.{side}", collection, ob, mats["vein"])
+        if edge is not None and not apart:
+            veins, edge = veins + [edge], None
+        if veins:
+            _merge(veins).to_object(f"{name}.veins.{kind_w}.{side}", collection, ob, vein_m)
+        if edge is not None:
+            edge.to_object(f"{name}.rim.{kind_w}.{side}", collection, ob, rim_m)
     if ghosts:
         _merge(ghosts).to_object(f"{name}.wingblur", collection, root, mats["ghost"])
     fuzz_object(f"{name}.fuzz", fuzz, rng, collection, root, mats["fuzz"], L["strand"])
@@ -1396,14 +1453,15 @@ def crowd_materials(name="crowd"):
 
 
 def make_clover(collection, pose=None, expression=None, pollen=0.0, pellets=None, location=(0, 0, 0), scale=1.0,
-                seed=7, name="Clover", cell=0.02, fuzz_density=7000.0, fuzz_width=1.0, pollen_size=1.0):
+                seed=7, name="Clover", cell=0.02, fuzz_density=7000.0, fuzz_width=1.0, pollen_size=1.0, design=None):
     """Clover, hovering unless the pose says otherwise: make_bee(kind="clover") with the portrait's arguments.
-    pellets True / False (default: pollen > 0) packs a pellet on each hind leg, yellow like the dust."""
+    pellets True / False (default: pollen > 0) packs a pellet on each hind leg, yellow like the dust; design
+    overrides her design numbers as make_bee's does."""
     if isinstance(pellets, bool):
         pellets = 0.7 if pellets else 0.0
     return make_bee(collection, "clover", pose, expression, pollen, pellets=pellets, seed=seed, lod=0,
                     location=location, scale=scale, name=name, cell=cell, fuzz_density=fuzz_density,
-                    fuzz_width=fuzz_width, pollen_size=pollen_size)
+                    fuzz_width=fuzz_width, pollen_size=pollen_size, design=design)
 
 
 def eye_objects(root):
