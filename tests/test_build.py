@@ -1,7 +1,9 @@
 """The round trip on a small shot (tests/shots/tiny.py), each step in a fresh process as a reader would run it:
 the scene builds to the same deep hash twice, renders with a complete record, and `storybook3d verify` reproduces
 the image byte for byte."""
+import argparse
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -10,8 +12,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
+
+from storybook3d import cli
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOT = "tests/shots/tiny.py"
@@ -238,6 +243,41 @@ class Functions(unittest.TestCase):
             self.assertEqual(report["results"][0]["png_sha256"], run1["png_sha256"])
             self.assertIn("at least 2", call("try:\n    cli.repeat('x.py', runs=1)\n"
                                              "except ValueError as e:\n    print(json.dumps(str(e)))"))
+
+
+class RenderArgs(unittest.TestCase):
+    """add_render_args and render_kwargs give a command built on storybook3d the arguments `storybook3d render` takes,
+    turned into the same keyword arguments for render()."""
+
+    FLAGS = ["examples/clover_portrait.py", "--out", "out/clover.png", "--width", "1600", "--height", "800",
+             "--scale", "0.5", "--crop", "10,20,300,200", "--samples", "16", "--adaptive-threshold", "0.02",
+             "--threads", "4", "--seed", "3", "--no-denoise", "--set", "lod=1", "--set", "exposure=0.3"]
+
+    def kwargs(self, flags):
+        """What `storybook3d render <flags>` passes on, and what a film3d-like parser makes of the same flags."""
+        seen = {}
+        with mock.patch.object(cli, "_render_command", lambda **kw: seen.update(kw) or 0):
+            self.assertEqual(cli.main(["render", *flags]), 0)
+        own = argparse.ArgumentParser(prog="film3d")
+        r = cli.add_render_args(own.add_subparsers(dest="cmd").add_parser("render"))
+        r.add_argument("--hide", action="append", default=[])
+        return seen, cli.render_kwargs(own.parse_args(["render", *flags, "--hide", "Clover"]))
+
+    def test_every_flag(self):
+        theirs, ours = self.kwargs(self.FLAGS)
+        self.assertEqual(ours, theirs)
+        self.assertEqual(ours, {"shot": "examples/clover_portrait.py", "out": "out/clover.png", "width": 1600,
+                                "height": 800, "scale": 0.5, "crop": [10, 20, 300, 200], "samples": 16,
+                                "adaptive_threshold": 0.02, "threads": 4, "seed": 3, "denoise": False,
+                                "sets": ["lod=1", "exposure=0.3"]})
+        # every render() option but the ones a calling command passes for itself
+        self.assertEqual(set(inspect.signature(cli.render).parameters) - set(ours), {"hide", "cli", "versions"})
+
+    def test_defaults(self):
+        theirs, ours = self.kwargs(["tests/shots/tiny.py", "--out", "t.png"])
+        self.assertEqual(ours, theirs)
+        self.assertEqual((ours["scale"], ours["threads"], ours["seed"], ours["denoise"], ours["sets"]),
+                         (1.0, 8, 0, True, []))
 
 
 if __name__ == "__main__":

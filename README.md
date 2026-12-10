@@ -101,6 +101,9 @@ the commands do.
   and `tools/deliver.py` refuses the page.
 - `build`'s report adds `parts`: what each datablock (`object:<name>`, `material:<name>`, ...) contributes to the
   build's sha256, so two builds can be compared part by part.
+- `add_render_args(parser)` adds `storybook3d render`'s arguments (the shot, `--out` and every flag above) to an
+  argparse parser, and `render_kwargs(args)` turns what it parsed into `render()`'s keyword arguments. The render
+  command is built with both, so a command that builds its own render command with them takes the same flags.
 
 ## Shots
 

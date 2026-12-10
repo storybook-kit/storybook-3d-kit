@@ -508,22 +508,38 @@ def _repeat_command(a):
     return 1
 
 
+def add_render_args(parser):
+    """Add `storybook3d render`'s arguments to an argparse parser and return it: the shot, --out, and the flags for
+    size, scale, crop, samples, adaptive threshold, threads, seed, denoiser and shot parameters (--set). main's render
+    command is built this way, so a command built on this one (film3d) that builds its render command the same way,
+    adding only its own flags, takes the same flags with the same defaults and cannot drift from storybook3d's."""
+    parser.add_argument("shot")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--height", type=int)
+    parser.add_argument("--scale", type=float, default=1.0, help="render at this fraction of the size (previews)")
+    parser.add_argument("--crop", type=lambda s: [int(v) for v in s.split(",")], help="x,y,w,h in full-size pixels")
+    parser.add_argument("--samples", type=int)
+    parser.add_argument("--adaptive-threshold", type=float)
+    parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-denoise", action="store_true")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    return parser
+
+
+def render_kwargs(args):
+    """The keyword arguments render() takes, from what a parser set up by add_render_args parsed. Arguments a caller
+    added for itself (film3d's --hide, say) are not among them: the caller passes those to render() itself."""
+    return {"shot": args.shot, "out": args.out, "width": args.width, "height": args.height, "scale": args.scale,
+            "crop": args.crop, "samples": args.samples, "adaptive_threshold": args.adaptive_threshold,
+            "threads": args.threads, "seed": args.seed, "denoise": not args.no_denoise, "sets": args.set}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="storybook3d", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("render", help="render a shot and write its record")
-    r.add_argument("shot")
-    r.add_argument("--out", required=True)
-    r.add_argument("--width", type=int)
-    r.add_argument("--height", type=int)
-    r.add_argument("--scale", type=float, default=1.0, help="render at this fraction of the size (previews)")
-    r.add_argument("--crop", type=lambda s: [int(v) for v in s.split(",")], help="x,y,w,h in full-size pixels")
-    r.add_argument("--samples", type=int)
-    r.add_argument("--adaptive-threshold", type=float)
-    r.add_argument("--threads", type=int, default=8)
-    r.add_argument("--seed", type=int, default=0)
-    r.add_argument("--no-denoise", action="store_true")
-    r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    add_render_args(sub.add_parser("render", help="render a shot and write its record"))
     b = sub.add_parser("build", help="build a shot without rendering: layout boxes, problems, build hash, memory")
     b.add_argument("shot")
     b.add_argument("--width", type=int)
@@ -547,9 +563,7 @@ def main(argv=None):
     if a.cmd == "repeat" and a.runs < 2:
         ap.error("repeat needs --runs of at least 2")
     if a.cmd == "render":
-        return _render_command(shot=a.shot, out=a.out, width=a.width, height=a.height, scale=a.scale, crop=a.crop,
-                               samples=a.samples, adaptive_threshold=a.adaptive_threshold, threads=a.threads,
-                               seed=a.seed, denoise=not a.no_denoise, sets=a.set)
+        return _render_command(**render_kwargs(a))
     try:
         return {"build": _build_command, "verify": _verify_command, "repeat": _repeat_command}[a.cmd](a)
     except CannotRun as e:
