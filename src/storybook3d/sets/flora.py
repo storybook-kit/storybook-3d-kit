@@ -19,7 +19,9 @@ banner), its look and its florets' shape set by CloverBall and FloretShape.
 
 Hero plants: make_hero(kind, ...) stands one full-detail dandelion, borage, pot marigold, clover or lavender stem at
 an exact point, with real hair curves for bristles; ultraviolet=True gives the same flower as a bee sees it (glowing
-violet-white, a bullseye centre, stripes running in to the nectar).
+violet-white, a bullseye centre, stripes running in to the nectar). A borage is a nodding spray of stars, or with
+stars=1 one star on a stalk of its own (borage_stalk). nectar_guides paints a built bee's-eye flower's stripes again,
+dark enough to read where its glow would wash them out.
 
 Helpers: seeded periodic noise in numpy (hash01, value_noise, fbm, worley), sheet / ring / spiral / oriented /
 solid (thickness for petals) / lathe / bristles, and eulers_for (instance rotations for core.scatter).
@@ -31,7 +33,7 @@ import bpy
 import numpy as np
 
 from .. import core as kit
-from ..core import Geo, fib_sphere, lin, lin3, rot, frame, unit, smoothstep
+from ..core import Geo, apply, fib_sphere, lin, lin3, rot, frame, unit, smoothstep
 
 
 # ------------------------------------------------------------------------------------------------- small helpers
@@ -803,6 +805,7 @@ def spiral(geo, k, count, radius, tilt, height=0.0, phase=0.0):
 
 
 UV_PALE, UV_MID, UV_DARK, UV_RING = "#f3ecff", "#c7b0ff", "#5a25c9", "#3a119a"
+UV_GUIDE = "#27107c"      # nectar_guides' stripes: darker than UV_RING, to hold against petals that glow
 
 
 def ultraviolet_colour(rho, v=None, lines=(0.5,), ring=(0.16, 0.40), line_width=0.09):
@@ -1057,6 +1060,40 @@ def borage_parts(rng, lod=0, height=(170.0, 250.0), bloom=1.0, ultraviolet=False
                 green.append(sep.transformed(Mb))
     green = Geo.merge(green)
     return Geo.merge(flowers) if flowers else None, green, heads
+
+
+def borage_stalk(rng, height=60.0, facing=(0.0, -0.97, -0.10), ultraviolet=False):
+    """One open borage star on a stalk of its own, for a page that shows a single flower (borage_parts' spray has
+    many stars, each as large as the next): the star (borage_star at detail 0, twice its drawn size as on the plants)
+    at (0, 0, height) looking along `facing`; a stalk that comes up from the ground behind it (toward +Y), crooks over
+    and holds it from the back; and a nodding bud either side of the crook on a short stalk of its own. No bristles:
+    make_hero(..., stars=1) gives the stalks real hair. ultraviolet: the same flower as a bee sees it (the buds
+    dimmed with dusk(); the green is left for the caller to dim, as make_hero does). Returns (flowers Geo, green Geo,
+    heads) as borage_parts does, heads being [(centre, unit facing)] for the one star."""
+    K = 2.0                                                                          # a star 2.5 cm across
+    at, face = np.array([0.0, 0.0, float(height)]), unit(facing)
+    top = at + [1.2, 5.6, 7.4]                                                       # where the stalk crooks over
+    main = kit.polyline(np.array([[rng.normal() * 3.0, 11.0, 0.0], [2.5, 9.0, height * 0.55], top + [0.6, 1.2, -7.0],
+                                  top]), 30)
+    green = [paint(kit.tube(main, np.linspace(1.5, 0.75, len(main)), 8), lin3("#6f9148"))]
+    crook = kit.polyline(np.array([top, top + [-0.7, -2.6, 1.3], at - face * 3.2 + [0.0, 0.0, 3.4], at - face * 0.9]),
+                         16)
+    green.append(paint(kit.tube(crook, np.linspace(0.75, 0.42, len(crook)), 7), lin3("#7c8a4c")))
+    fl, sep = borage_star(rng, 3.1, 0, ultraviolet)
+    Mf = frame(at, kit.basis_from(face) @ rot("z", rng.uniform(0, 72)) * K)
+    flowers = [fl.transformed(Mf)]
+    green.append(sep.transformed(Mf))
+    for sx, size in ((1.0, 1.0), (-1.0, 0.8)):                                      # a bud either side
+        hang = unit(np.array([sx * 0.82, 0.25, -0.48]) + rng.normal(size=3) * 0.06)
+        end = top + [0.0, 0.0, -0.4] + hang * rng.uniform(8.5, 10.5)
+        green.append(paint(kit.tube(kit.polyline(np.array([top, (top + end) / 2 + [0.0, 0.0, 1.6], end]), 8), 0.36, 5),
+                           lin3("#7c8a4c")))
+        bud, bsep = borage_bud(rng, size)
+        Mb = frame(end, kit.basis_from(-hang) * K)
+        bud = glowing(bud, bud.attrs["col"][:, :3], 0.0)
+        flowers.append(dusk(bud.transformed(Mb)) if ultraviolet else bud.transformed(Mb))
+        green.append(bsep.transformed(Mb))
+    return Geo.merge(flowers), Geo.merge(green), [(at, face)]
 
 
 def borage(rng, lod=0, bloom=1.0):
@@ -1377,12 +1414,18 @@ def shared_material(role):
 HERO_KINDS = ("borage", "clover", "dandelion", "lavender", "marigold")
 
 
+# the stream one borage star on its stalk draws from (make_hero(..., stars=1)), apart from the spray's
+_ONE_STAR = 505
+
+
 def make_hero(kind, collection=None, location=(0, 0, 0), seed=0, name=None, ultraviolet=False, facing=None,
-              height=None, yaw=0.0, scale=1.0, hair=True, head_at=None):
+              height=None, yaw=0.0, scale=1.0, hair=True, head_at=None, stars=None):
     """Stand one full-detail plant at an exact point and return its root empty.
 
     kind: "dandelion", "borage" (one nodding spray on its stem), "marigold" (the pot marigold), "clover" (a white
       clover head with leaves) or "lavender" (one stem of Spanish lavender).
+    stars: borage only: 1 for one open star on a stalk of its own with a bud either side (borage_stalk) instead of
+      the spray; its default height is 60 and it looks toward -Y and a little down.
     location: the foot of the plant on the ground; yaw (degrees) turns it; scale enlarges it.
     height: of the flower above the ground in units, before scale (default: the kind's own).
     head_at: instead of location and height, the world point where the centre of the flower is to be (the foot is
@@ -1396,19 +1439,24 @@ def make_hero(kind, collection=None, location=(0, 0, 0), seed=0, name=None, ultr
     empty at the centre of the flower with +Z along the way it faces (focus and landing target).
     """
     assert kind in HERO_KINDS, kind
-    key = [seed, HERO_KINDS.index(kind)]
+    if stars is not None and (kind != "borage" or stars != 1):
+        raise ValueError(f"make_hero: stars={stars!r} for a {kind}: only a borage takes stars, and only 1")
+    key = [seed, HERO_KINDS.index(kind)] if stars is None else [seed, _ONE_STAR]
     rng = np.random.default_rng(key)
     coll = collection or bpy.context.scene.collection
     name = name or f"hero.{kind}"
     if head_at is not None:
         height = float(head_at[2]) / scale
-    hairy = None
+    hairy, bristle = None, (1.0, 2.6, 1.0)                   # what carries bristles; their lengths, uniform(lo, hi) * k
     if kind == "dandelion":
         fl, green, heads = dandelion_parts(rng, 0, ultraviolet, stalk=height or 70.0, facing=facing or (0.0, -0.45, 1.0), extra=False)
     elif kind == "marigold":
         fl, green, heads = marigold_parts(rng, 0, ultraviolet, height=height or 130.0, facing=facing or (0.0, -0.5, 1.0), branches=1,
                                           bloom=0.0)
-        hairy = green
+        hairy, bristle = green, (1.0, 2.6, 0.6)
+    elif kind == "borage" and stars == 1:
+        fl, green, heads = borage_stalk(rng, height or 60.0, facing or (0.0, -0.97, -0.10), ultraviolet)
+        hairy, bristle = green, (0.8, 2.0, 1.0)
     elif kind == "borage":
         h, face = height or 150.0, facing or (0.0, -0.75, -0.55)
         H = (h + 8.0) / 0.86
@@ -1451,8 +1499,99 @@ def make_hero(kind, collection=None, location=(0, 0, 0), seed=0, name=None, ultr
         n = int(hairy.area() * (1.6 if kind == "borage" else 0.5))
         pts, nrm, _ = kit.sample_surface(hairy, n, rng)
         tint = np.tile(np.array([0.55, 0.5, 0.8, 1.0] if ultraviolet else [0.82, 0.86, 0.74, 1.0]), (n, 1))
-        kit.hair_object(f"{name}.bristles", pts, nrm, rng.uniform(1.0, 2.6, n) * (1.0 if kind == "borage" else 0.6), rng, coll, root,
+        lengths = rng.uniform(bristle[0], bristle[1], n) * bristle[2]
+        kit.hair_object(f"{name}.bristles", pts, nrm, lengths, rng, coll, root,
                         kit.mat_fuzz(f"{name}.bristle", rough=0.3), points=3, root_radius=0.05, tip_radius=0.012, jitter=0.35,
                         curve_attrs={"root_col": tint, "tip_col": np.ones((n, 4)) * ([0.8, 0.75, 1.0, 1.0] if ultraviolet else 1.0)})
     kit.empty(f"{name}.head", coll, root, frame(at, kit.basis_from(face)))
     return root
+
+
+def _joined(n, edges):
+    """For each of n vertices, the lowest index among the vertices it is joined to through `edges` (E, 2): a label
+    that is the same within a connected piece of a mesh and differs between pieces."""
+    label = np.arange(n)
+    while True:
+        new = label.copy()
+        np.minimum.at(new, edges[:, 0], label[edges[:, 1]])
+        np.minimum.at(new, edges[:, 1], label[edges[:, 0]])
+        new = np.minimum(new, new[new])
+        if np.array_equal(new, label):
+            return label
+        label = new
+
+
+def nectar_guides(flower, head, lines=(), spokes=0, width=0.2, sharp=2.0, run=(0.4, 0.78), colour=UV_GUIDE,
+                  strength=1.0, glow=0.02):
+    """Paint nectar guides again on a built bee's-eye flower (make_hero(..., ultraviolet=True)): dark stripes down
+    every petal or ray, running in to the bullseye, strong enough to read where the flower glows (the stripes
+    ultraviolet_colour paints are a mid violet that the glow washes out). Only the mesh's 'col' and 'glow' change,
+    so the flower keeps the shape of its twin as people see it.
+
+    flower: the '<name>.flower' mesh object; head: its '<name>.head' empty, under the same parent (the flower's
+    centre, +Z the way it faces). The mesh is taken apart into its joined pieces; a piece that reaches outward from
+    the centre over a quarter of the flower's radius is a petal or a ray (the disc, the styles and the buds are left
+    alone). Each is measured along itself and across it (-1 at one edge, 0 at its midrib, 1 at the other), and:
+      lines     where the stripes run across a petal, in that measure, each `width` in half width;
+      spokes    instead, for a flower of many narrow florets: that many lines evenly round the flower, each made of
+                the whole florets that lie along it (`width` is then half a line's width in degrees);
+      sharp     how square a stripe's edge is, the power of its profile (2 a soft bell, 8 a band): a petal that glows
+                stays pale wherever any glow is left, so a narrow ray needs a band;
+      run       where along the flower's radius the stripes begin and end (0 the centre, 1 the tips);
+      colour    the stripes' colour (a hex string), `strength` how much of it, `glow` how much a stripe still glows.
+    Raises ValueError, before changing anything, for a flower that is not a mesh with 'col' and 'glow' or a head
+    under another parent. Returns how many petals or rays were striped."""
+    if flower.type != "MESH" or "col" not in flower.data.attributes or "glow" not in flower.data.attributes:
+        raise ValueError(f"nectar_guides: {flower.name} is not a bee's-eye flower (a mesh with 'col' and 'glow')")
+    if head.parent is not flower.parent:
+        raise ValueError(f"nectar_guides: {head.name} is not under {flower.name}'s parent")
+    bpy.context.view_layer.update()
+    me = flower.data
+    n = len(me.vertices)
+    co, col, lit = np.empty(n * 3, np.float32), np.empty(n * 4, np.float32), np.empty(n, np.float32)
+    me.vertices.foreach_get("co", co)
+    me.attributes["col"].data.foreach_get("color", col)
+    me.attributes["glow"].data.foreach_get("value", lit)
+    edges = np.empty(len(me.edges) * 2, np.int32)
+    me.edges.foreach_get("vertices", edges)
+    col = col.reshape(-1, 4)
+    p = apply(np.linalg.inv(np.array(head.matrix_local, np.float64)), co.reshape(-1, 3).astype(np.float64))
+    rad = np.hypot(p[:, 0], p[:, 1])
+    label = _joined(n, edges.reshape(-1, 2).astype(np.int64))
+    order = np.argsort(label, kind="stable")
+    cuts = np.flatnonzero(np.diff(label[order])) + 1
+    pieces = [i for i in np.split(order, cuts)]
+    reach = max((rad[i].max() for i in pieces if rad[i].min() < 0.5 * rad[i].max()), default=0.0)
+    petals = [i for i in pieces if rad[i].max() - rad[i].min() > 0.25 * reach and rad[i].min() < 0.6 * reach
+              and rad[i].max() <= reach * 1.001]
+    dark = np.asarray(lin3(colour), np.float32)
+    done = 0
+    for i in petals:
+        q, r = p[i, :2], rad[i]
+        lo, hi = np.quantile(r, 0.3), np.quantile(r, 0.7)
+        d = unit(q[r >= hi].mean(0) - q[r <= lo].mean(0))                           # the way the petal runs
+        along, off = q @ d, q @ np.array([-d[1], d[0]])
+        off = off - 0.5 * (off.max() + off.min())
+        bins = np.minimum(((along - along.min()) / max(float(np.ptp(along)), 1e-9) * 12).astype(int), 11)
+        half = np.zeros(12)
+        np.maximum.at(half, bins, np.abs(off))
+        half = np.maximum(np.maximum(half, np.roll(half, 1)), np.roll(half, -1))    # a petal's width there, smoothed
+        across = off / np.maximum(half[bins], 1e-9)
+        if spokes:
+            turn = math.atan2(d[1], d[0]) * spokes / (2.0 * math.pi)
+            away = abs(turn - round(turn)) * 360.0 / spokes                         # degrees from the nearest line
+            mark = np.full(len(i), math.exp(-(away / width) ** 4))
+        else:
+            mark = np.zeros(len(i))
+            for at in lines:
+                mark = np.maximum(mark, np.exp(-(np.abs(across - at) / width) ** sharp))
+        rho = r / reach
+        m = (mark * smoothstep(run[0] - 0.05, run[0] + 0.03, rho) * smoothstep(run[1] + 0.07, run[1] - 0.07, rho)
+             * strength).astype(np.float32)
+        col[i, :3] = col[i, :3] * (1.0 - m[:, None]) + dark * m[:, None]
+        lit[i] = lit[i] * (1.0 - m) + glow * m
+        done += 1
+    me.attributes["col"].data.foreach_set("color", col.ravel())
+    me.attributes["glow"].data.foreach_set("value", lit)
+    me.update()
+    return done

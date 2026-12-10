@@ -158,8 +158,9 @@ with light by time of day (`light.py`). For a page that comes closer than the ga
 builds a white clover head floret by floret (its look a `flora.CloverBall`), `bee.feet_on` stands a bee's feet on
 it, `bee.grains` makes loose pollen and `bee.dust_on` shakes it onto the head, `eyes.aimed_glints` paints
 catchlights where the page aims them, and `core.mat_clear_glass` is the clear glass of a lens or of a dome over an
-eye. `books/honey/SHOTS.md` plans the book's fifteen spreads, and `books/honey/` holds the
-finished pages' shot modules.
+eye. `flora.make_hero("borage", stars=1)` is one borage flower on its stalk, and `flora.nectar_guides` paints a
+bee's-eye flower's stripes again, dark enough to read where its glow would wash them out. `books/honey/SHOTS.md` plans
+the book's fifteen spreads, and `books/honey/` holds the finished pages' shot modules.
 
 ## Layout
 
