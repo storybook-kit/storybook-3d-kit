@@ -35,6 +35,16 @@ class Thinned(unittest.TestCase):
         np.testing.assert_array_equal(v[t], self.verts[self.tris[[0]]])
         np.testing.assert_array_equal(a["age"], [0.0, 1.0, 2.0, 6.0, 7.0])
 
+    def test_keeps_the_other_face_for_a_viewer_on_the_plus_side(self):
+        attrs = {"age": np.arange(12.0)}
+        v, q, t, a = hive.thinned(self.verts, self.quads, self.tris, attrs, 2, np.array([True, False]), face=1)
+        np.testing.assert_array_equal(v, self.verts[[0, 1, 6, 7, 8]])
+        np.testing.assert_array_equal(v[q], self.verts[self.quads[[2, 4]]])
+        np.testing.assert_array_equal(v[t], self.verts[self.tris[[2]]])
+        np.testing.assert_array_equal(a["age"], [0.0, 1.0, 6.0, 7.0, 8.0])
+        with self.assertRaises(ValueError):
+            hive.thinned(self.verts, self.quads, self.tris, attrs, 2, np.array([True, False]), face=0)
+
     def test_keeps_nothing_for_no_cells(self):
         v, q, t, _ = hive.thinned(self.verts, self.quads, self.tris, {}, 2, np.array([False, False]))
         self.assertEqual((len(v), len(q), len(t)), (0, 0, 0))
@@ -47,8 +57,23 @@ class Thinned(unittest.TestCase):
 
 
 class ThinSheet(unittest.TestCase):
+    def test_the_layout_comb_sheet_builds(self):
+        for far in (False, True):
+            sheet = small_sheet(f"layout-test.{int(far)}", far=far)
+            me, cells = sheet.comb.data, len(sheet.x)
+            total = np.empty(len(me.polygons), np.int32)
+            me.polygons.foreach_get("loop_total", total)
+            self.assertEqual(len(me.vertices), 2 * cells * hive.WAX_BLOCK[far])
+            self.assertEqual(int((total == 3).sum()), 2 * cells * hive.WAX_FAN)
+
     def test_keeps_the_front_of_the_kept_cells_and_refuses_a_second_time(self):
-        sheet = small_sheet("thin-test")
+        self.thin_and_check("thin-test", -1)
+
+    def test_keeps_the_back_for_face_plus_one(self):
+        self.thin_and_check("thin-test-back", 1)
+
+    def thin_and_check(self, name, face):
+        sheet = small_sheet(name)
         me = sheet.comb.data
         co = np.empty(len(me.vertices) * 3, np.float32)
         me.vertices.foreach_get("co", co)
@@ -61,19 +86,19 @@ class ThinSheet(unittest.TestCase):
         cells, half = len(sheet.x), len(co) // 2
         per = half // cells
         keep = sheet.x < 0.0
-        front = np.flatnonzero(np.repeat(keep, per))                           # every vertex of a kept cell's -1 face
+        seen = np.flatnonzero(np.repeat(keep, per)) + (half if face > 0 else 0)    # every vertex of a kept cell's face
         strips = quads[(quads < half).any(1) & (quads >= half).any(1)]
         strips = strips[keep[(strips % half) // per].all(1)]
-        want = np.unique(np.concatenate([front, strips.ravel()]))
+        want = np.unique(np.concatenate([seen, strips.ravel()]))
         material = sheet.comb.data.materials[0]
-        ob = hive.thin_sheet(sheet, keep)
+        ob = hive.thin_sheet(sheet, keep, face=face)
         self.assertIs(sheet.comb, ob)
-        self.assertEqual((ob.name, ob.parent, ob.data.materials[0]), ("thin-test.comb", sheet.root, material))
+        self.assertEqual((ob.name, ob.parent, ob.data.materials[0]), (f"{name}.comb", sheet.root, material))
         got = np.empty(len(ob.data.vertices) * 3, np.float32)
         ob.data.vertices.foreach_get("co", got)
         np.testing.assert_array_equal(got.reshape(-1, 3), co[want])
         with self.assertRaises(ValueError):
-            hive.thin_sheet(sheet, keep)
+            hive.thin_sheet(sheet, keep, face=face)
 
 
 class FaceRaster(unittest.TestCase):

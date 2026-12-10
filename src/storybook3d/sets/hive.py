@@ -26,7 +26,7 @@ lumpier one for a sheet seen close); for a hollow '<name>.wood' (soften_wood blu
 light linking). Sheet.frame() gives the matrix that stands a bee on a face; Sheet.point() a point on it.
 
 A sheet seen from one side: comb_sheet(faces=(-1,)) (and hollow's) fills only that face's cells; thin_sheet(sheet,
-keep) cuts the wax down to that face of the cells a camera sees; Face(sheet) is that face as a raster of cells
+keep, face=-1) cuts the wax down to that face of the cells a camera sees; Face(sheet) is that face as a raster of cells
 (which cell is under a point, how deep, what it holds) and an occluder (shading.Occluder) for culling and painted
 shadow.
 """
@@ -618,6 +618,16 @@ class Face:
         return (t > 0) & (t < 0.999) & self.built(hit[:, 0], hit[:, 2])
 
 
+# The wax mesh comb_sheet builds, which thin_sheet reads back: per cell and face a block of WAX_BLOCK[far] vertices,
+# WAX_RINGS[far] rings of six round the cell (rim outer, rim inner, a chamfer unless far, the floor) and the floor's
+# centre, the -1 face's blocks first and then the +1 face's in the same cell order; its quads (between the rings,
+# -1 face, +1 face, then the strips that close the sheet's edge) before its triangles (per cell and face a fan of
+# WAX_FAN to the floor's centre, -1 face first).
+WAX_RINGS = {False: 4, True: 3}
+WAX_BLOCK = {far: 6 * rings + 1 for far, rings in WAX_RINGS.items()}
+WAX_FAN = 6
+
+
 def comb_sheet(name="comb", collection=None, width=90.0, height=60.0, shape=None, clip=None, states=None, age=0.72,
                seed=0, depth=DEPTH, wall=0.3, tilt=13.0, cell=CELL, taper=5, bow=1.2, wobble=0.2, far=False, attach=True,
                edge_new=1.0, matrix=None, parent=None, prefix="hive", bounds=None, faces=(-1, 1)):
@@ -709,6 +719,7 @@ def comb_sheet(name="comb", collection=None, width=90.0, height=60.0, shape=None
         return np.stack([x + wx, y, z + wz], -1), nrm, up
 
     # ---- the wax mesh: per cell and face, rings of 6 (rim outer, rim inner, [chamfer], floor) and a floor centre
+    # (as WAX_RINGS, WAX_BLOCK and WAX_FAN record it, for thin_sheet: change them with it)
     c30 = math.cos(math.pi / 6)
     ch = 0.0 if far else 0.09
     radii = [R, R - (wall / 2) / c30] + ([] if far else [R - (wall / 2 + ch) / c30]) + [R - (wall / 2 + ch + 0.07) / c30]
@@ -881,12 +892,14 @@ def ceiling(name="ceiling", collection=None, size=(160.0, 80.0), z=0.4, seed=0, 
 # ------------------------------------------------------------------------------------------------- thinning the wax
 
 
-def thinned(verts, quads, tris, attrs, cells, keep):
-    """A comb_sheet's wax mesh as arrays, without what a viewer on the -1 side never sees: kept are the -1 face of
-    the cells in the mask `keep` (one bool per built cell) and the strips that close the sheet's edge at those
-    cells; the vertices nothing uses are left out and the faces re-indexed. The arrays are as comb_sheet builds
-    them: per cell a block of vertices for face -1, then the same blocks again for face +1. Returns (verts, quads,
-    tris, attrs)."""
+def thinned(verts, quads, tris, attrs, cells, keep, face=-1):
+    """A comb_sheet's wax mesh as arrays, without what a viewer on the `face` side (-1 or +1, as Face.face) never
+    sees: kept are that face of the cells in the mask `keep` (one bool per built cell) and the strips that close the
+    sheet's edge at those cells; the vertices nothing uses are left out and the faces re-indexed. The arrays are as
+    comb_sheet builds them: per cell a block of vertices for face -1, then the same blocks again for face +1.
+    Returns (verts, quads, tris, attrs)."""
+    if face not in (-1, 1):
+        raise ValueError(f"thinned: face {face} is neither -1 nor 1")
     keep = np.asarray(keep, bool)
     half = len(verts) // 2
     if len(keep) != cells or cells < 1 or len(verts) != 2 * half or half % cells:
@@ -895,8 +908,8 @@ def thinned(verts, quads, tris, attrs, cells, keep):
     per = half // cells
 
     def wanted(faces):
-        front = faces < half
-        return front.any(1) & keep[(faces % half) // per].all(1)
+        seen = faces < half if face < 0 else faces >= half
+        return seen.any(1) & keep[(faces % half) // per].all(1)
 
     quads, tris = quads[wanted(quads)], tris[wanted(tris)]
     used = np.zeros(len(verts), bool)
@@ -906,12 +919,13 @@ def thinned(verts, quads, tris, attrs, cells, keep):
     return verts[used], new[quads], new[tris], {k: np.asarray(v)[used] for k, v in attrs.items()}
 
 
-def thin_sheet(sheet, keep, collection=None):
-    """Replace a sheet's wax ('<name>.comb') by its -1 face over the cells in `keep` (see thinned): comb_sheet builds
-    both faces of every cell, and of a sheet hanging behind another a viewer sees a strip of one face. The new mesh
-    keeps the name, parent and material, is shaded smooth with no sharp edges, goes into `collection` (default the
-    scene's) and is not in a hollow's '<name>.combs'. Sheet.comb is set to it and returned. Refuses a mesh that is
-    not as comb_sheet built it (already thinned, or changed since)."""
+def thin_sheet(sheet, keep, collection=None, face=-1):
+    """Replace a sheet's wax ('<name>.comb') by its `face` side (-1 or +1, as the Face that `keep` was worked out on)
+    over the cells in `keep` (see thinned): comb_sheet builds both faces of every cell, and of a sheet hanging behind
+    another a viewer sees a strip of one face. The new mesh keeps the name, parent and material, is shaded smooth
+    with no sharp edges, goes into `collection` (default the scene's) and is not in a hollow's '<name>.combs'.
+    Sheet.comb is set to it and returned. Refuses a mesh that is not as comb_sheet built it (WAX_BLOCK, WAX_FAN:
+    already thinned, or changed since)."""
     old = sheet.comb
     me = old.data
     cells = len(sheet.x)
@@ -922,8 +936,8 @@ def thin_sheet(sheet, keep, collection=None):
     nq = int((total == 4).sum())
     nv = len(me.vertices)
     per = nv // (2 * cells) if cells else 0
-    if (nv != 2 * cells * per or per not in (19, 25) or (total[:nq] != 4).any() or (total[nq:] != 3).any()
-            or len(total) - nq != 12 * cells or (start != np.concatenate([[0], np.cumsum(total)[:-1]])).any()
+    if (nv != 2 * cells * per or per not in WAX_BLOCK.values() or (total[:nq] != 4).any() or (total[nq:] != 3).any()
+            or len(total) - nq != 2 * WAX_FAN * cells or (start != np.concatenate([[0], np.cumsum(total)[:-1]])).any()
             or any(me.attributes.get(a) is None for a in ("age", "deep", "rnd")) or len(keep) != cells):
         raise ValueError(f"thin_sheet: {old.name} is not the wax comb_sheet built for {cells} cells")
     co = np.empty(nv * 3, np.float32)
@@ -935,7 +949,7 @@ def thin_sheet(sheet, keep, collection=None):
         attrs[name] = np.empty(nv, np.float32)
         me.attributes[name].data.foreach_get("value", attrs[name])
     geo = Geo(*thinned(co.reshape(-1, 3), corner[:nq * 4].reshape(-1, 4), corner[nq * 4:].reshape(-1, 3), attrs,
-                       cells, keep))
+                       cells, keep, face))
     name, material = old.name, me.materials[0]
     bpy.data.objects.remove(old)
     bpy.data.meshes.remove(me)
