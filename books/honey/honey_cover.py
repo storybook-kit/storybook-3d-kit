@@ -35,9 +35,14 @@ What is not as the kit builds it, or not as a camera would see it:
                 the garden.
 No lamp is linked to objects: the two small lamps each bee carries are so close to her that they reach nothing else.
 
+build() reads the camera, the sun and Clover's place once (_Cover), then runs the stages in order: _clover,
+_marigold, _rafi and _garden (a plain lawn in its place when it is left out). The focus is handed on in the _Cover:
+the first of Clover, Marigold and Rafi that is built takes it (Clover's face, in the picture).
+
 Every number below can be overridden for a test with --set name=value; pixel positions are on the 3200 x 1600
-canvas. Test aids: only=clover, marigold, rafi or garden; without=lawn+clover (garden parts); report=1 (peak memory
-by stage and the heaviest objects).
+canvas. Test aids: --set <stage>=0 leaves a stage out (STAGES: clover=0 rafi=0 garden=0 is Marigold alone, in
+focus); without=lawn+clover+bed leaves parts of the garden out (_garden); report=1 (peak memory by stage and the
+heaviest objects).
 """
 import dataclasses
 import math
@@ -56,7 +61,10 @@ SAMPLES = 64
 ADAPTIVE_THRESHOLD = 0.01
 WORDS = "top"
 SPREAD = True
+STAGES = ("clover", "marigold", "rafi", "garden")
 UP = np.array([0.0, 0.0, 1.0])
+FWD = np.array([0.0, 1.0, 0.0])                                                # the camera looks along +Y
+RT = np.array([1.0, 0.0, 0.0])
 _key = {}
 # what the last build placed (pixels, sizes, distances), as plain numbers and tuples: for layout checks without a
 # render. build() clears both.
@@ -363,176 +371,218 @@ def _lavender(g, st, coll, L, seed=3):
 # ------------------------------------------------------------------------------------------------- the picture
 
 
-def build(params):
-    _key.clear()
-    STATS.clear()
-    g = params.get
-    coll = bpy.context.scene.collection
-    W, H = SIZE
-    only = str(g("only", ""))                                                       # test aid: clover, marigold, rafi, garden
-    st = frame.Level((0.0, 0.0, g("cam_z", 62.0)), SIZE, fov=g("fov", 62.0), horizon=g("horizon", 1090.0))
-    eye = st.eye
-    fwd, rt = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
-    d_c = st.depth(g("clover_ppu", 148.0))                                          # Clover's depth and place, read once:
-    clover_at = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)         # she is built there, Rafi watches there
+@dataclasses.dataclass
+class _Cover:
+    """What the stages share: the camera and the sun, and Clover's place, read once (build), and the focus, which
+    one stage hands to the next: the first of Clover, Marigold and Rafi that is built takes it (take_focus)."""
+    st: object                   # the level camera (frame.Level)
+    sun: np.ndarray              # toward the sun: the side each bee's own lamps stand on (_bee_light)
+    glint: object                # the eyes' glint material
+    d_c: float                   # Clover's depth
+    clover_at: np.ndarray        # her place: she is built there (_clover), Rafi looks there (_rafi)
+    focus: float = 0.0           # the depth the lens is sharp at; 0 until a stage takes it (--set focus= gives it)
+    focus_on: str = ""           # who took it ("" while nobody has, or when --set focus= gave it)
 
-    # ---- light: a sunny morning, the sun over the camera's left shoulder (on the faces, on the blossom)
+    def take_focus(self, depth, who):
+        """Give the focus to `who` at `depth`, unless it is taken already (by a stage before, or by --set focus=):
+        Clover's face in the picture; Marigold's or Rafi's when the stages before theirs are left out."""
+        if not self.focus:
+            self.focus, self.focus_on = depth, who
+
+
+def _glint_aim(out):
+    """The two glints of an eye whose outward axis is `out` (world): one high and toward the sun, a small one low on
+    the other side (_glints)."""
+    return 0.9 * out - 0.6 * FWD + 0.7 * UP - 0.35 * RT, 0.9 * out - 0.6 * FWD - 0.55 * UP + 0.3 * RT
+
+
+def _light(g, st):
+    """A sunny morning, the sun over the camera's left shoulder (on the faces, on the blossom), its clouds kept under
+    the words band, and the render's settings. Not a stage: each bee's own lamps are placed from the sun. Returns
+    the direction toward the sun."""
+    W, H = SIZE
     band_top = math.degrees(math.atan((st.horizon - 0.30 * H) / math.hypot(st.k, W / 2)))    # the band's lowest elevation
     rig = light.outdoor(g("time", "late_morning"), sun_azimuth=g("sun_azimuth", 240.0), sun_elevation=g("sun_elevation", 40.0),
                         cloud_band=(g("cloud_lo", 1.5), g("cloud_hi", band_top - 2.0)), cloud_seed=g("cloud_seed", 2),
                         clouds=g("clouds", 0.4), ground=g("ground", "#6f7a4c"), exposure=g("exposure", None),
                         haze_density=g("haze", 2.6e-5))
-    sun = rig.to_sun
     kit.cycles_quality(diffuse=3, glossy=4, transmission=8, transparent=24, clamp_indirect=5.0)
     bpy.context.scene.cycles.debug_use_compact_bvh = bool(g("compact", 1))          # about 100 MB less at full size
+    return rig.to_sun
+
+
+def _clover(g, c):
+    """Clover: flying out of the picture toward the reader and the book's opening edge, her face to the camera. She
+    takes the focus: her face."""
+    coll, st = bpy.context.scene.collection, c.st
+    eye = st.eye
+    pose = dict(yaw=g("yaw", 30.0), pitch=g("pitch", 10.0), roll=g("roll", 5.0),
+                head_turn=g("head_turn", -32.0), head_nod=g("head_nod", -2.0), head_tilt=g("head_tilt", 6.0),
+                wing_raise=g("wing_raise", 58.0), wing_sweep=g("wing_sweep", 16.0), wing_twist=g("wing_twist", -48.0),
+                # her far wings lower and forward, so all four clear her head from here
+                wings={"fore.L": (g("fl_raise", 48.0), g("fl_sweep", -14.0), g("fl_twist", 40.0)),
+                       "hind.L": (g("hl_raise", 26.0), g("hl_sweep", -28.0), g("hl_twist", 30.0))},
+                leg_tuck=g("leg_tuck", 0.85), abdomen_curl=g("abdomen_curl", 10.0), antenna_perk=g("antenna_perk", 4.0),
+                # the back legs hang and spread, the baskets turned out to the reader
+                legs={"hind": ("fk", (g("hf_az", -30.0), g("hf_dep", 34.0)), (g("ht_az", -58.0), g("ht_dep", 66.0)),
+                               (g("hp_az", -80.0), g("hp_dep", 34.0))),
+                      # the middle ones hang under her, clear of the pellets
+                      "mid": ("fk", (g("mf_az", 10.0), g("mf_dep", 50.0)), (g("mt_az", -5.0), g("mt_dep", 80.0)),
+                              (g("mp_az", -35.0), g("mp_dep", 50.0))),
+                      # and the front ones are thrown up and out
+                      "front": ("fk", (g("ff_az", 48.0), g("ff_dep", 42.0)), (g("ft_az", 62.0), g("ft_dep", -38.0)),
+                                (g("fp_az", 72.0), g("fp_dep", 15.0)))})
+    face = dict(eye_open=g("eye_open", 0.97), eye_size=g("eye_size", 1.08), smile=g("smile", 1.0),
+                mouth_open=g("mouth_open", 0.8), mouth_width=g("mouth_width", 1.1), brow_tilt=g("brow_tilt", 5.0),
+                lower_lid=g("lower_lid", 0.3), blush=g("blush", 1.4))
+    # the tip of her left antenna is held out to the picture's right, across the line of sight, against the sky
+    head_c = c.clover_at + np.array([0.74, -1.2, 0.5])
+    curl_at = head_c + RT * g("curl_right", 1.25) + UP * g("curl_up", 1.55) + FWD * g("curl_back", -0.15)
+    pose.update(antenna_target={"L": tuple(curl_at)}, curl_face=tuple(eye))   # and its loop lies flat to the camera
+    clover = bee.make_bee(coll, "clover", pose, face, pollen=g("pollen", 0.6), pellets=g("pellets", 1.4), seed=7,
+                          lod=0, location=tuple(c.clover_at), name="Clover", fuzz_density=g("fuzz_density", 7000.0),
+                          pollen_size=g("pollen_size", 1.2),
+                          design={"curl_radius": g("curl_radius", 0.26), "antenna_width": g("antenna_width", 1.15)})
+    loop = bee.antenna_loop(clover)
+    bee.pack_pellets(clover, coll, g("grains", 340), 1)
+    _fine_veins(clover, coll, g("vein_thin", 0.7), g("vein_alpha", 0.4), g("vein_edge_alpha", 0.55), "#7a4a20")
+    bpy.context.view_layer.update()
+    c_eyes = bee.eye_objects(clover)
+    face_at = _bee_light(g, "clover", clover, c.sun)
+    c.take_focus(float(face_at[1] - eye[1]) + g("focus_bias", 0.25), "Clover")
+    _glints(c_eyes, _glint_aim, g("glint_size", 0.18), 0.02, c.glint)
+    _key.update({"Clover": clover, "Clover's face": c_eyes, "the pollen pellets": bpy.data.objects["Clover.pellets"],
+                 "the curl": _proxy("key.curl", loop)})
+    curl = st.pixel(loop)[0]
+    STATS.update({"clover depth": round(c.d_c, 2), "clover face": _px(st.pixel(face_at)[0]),
+                  "clover curl": _px(curl.mean(0)), "clover curl size": _px(np.ptp(curl, axis=0))})
+
+
+def _marigold(g, c):
+    """Auntie Marigold: hovering among the lavender on the back, turned to watch Clover go."""
+    coll, st = bpy.context.scene.collection, c.st
+    eye = st.eye
+    d_m = g("marigold_depth", 56.0)
+    at_true = st.point(g("marigold_x", 850.0), g("marigold_y", 830.0), d_m)
+    # the same Marigold on the same line of sight, nearer and smaller in proportion: her picture is unchanged
+    # (a figure scaled about the camera looks the same) and only her sharpness is: pull=0 is her true place
+    s_m = 1.0 - g("marigold_pull", 0.9) * (1.0 - (c.focus or d_m) / d_m)
+    at = eye + (at_true - eye) * s_m
+    pose = dict(yaw=g("m_yaw", 52.0), pitch=g("m_pitch", 14.0), roll=g("m_roll", -4.0),
+                head_turn=g("m_head_turn", -24.0), head_nod=g("m_head_nod", 0.0), head_tilt=g("m_head_tilt", 5.0),
+                wing_raise=g("m_wing_raise", 60.0), wing_sweep=g("m_wing_sweep", 22.0), wing_twist=g("m_wing_twist", -40.0),
+                wings={"fore.L": (46.0, -8.0, 34.0), "hind.L": (26.0, -24.0, 26.0)},
+                leg_tuck=g("m_leg_tuck", 0.5), abdomen_curl=8.0)
+    marigold = bee.make_bee(coll, "marigold", pose, bee.expression("warm_smile", eye_open=0.9), seed=12, lod=0,
+                            location=tuple(at), scale=s_m, name="Marigold", fuzz_density=g("m_fuzz_density", 4500.0),
+                            fuzz_width=g("m_fuzz_width", 1.25), design={"antenna_width": g("m_antenna_width", 1.3)})
+    bpy.context.view_layer.update()
+    m_eyes = bee.eye_objects(marigold)
+    m_face = _bee_light(g, "marigold", marigold, c.sun)
+    _glints(m_eyes, _glint_aim, g("glint_size", 0.18), 0.02, c.glint)           # in her own units: they shrink with her
+    _key.update({"Marigold": marigold, "Marigold's face": m_eyes})
+    STATS.update({"marigold depth": d_m, "marigold scale": round(s_m, 3), "marigold face": _px(st.pixel(m_face)[0]),
+                  "marigold ppu": round(st.ppu(d_m), 1)})
+    c.take_focus(float(m_face[1] - eye[1]), "Marigold")
+
+
+def _rafi(g, c):
+    """Rafi, far off in the clover: crouched and still, his glass to his eye, watching Clover go."""
+    coll, st = bpy.context.scene.collection, c.st
+    eye = st.eye
+    side = "R"
+    sc = g("glass_scale", 1.35)
+    lens_r = props.GLASS_LENS_R * sc
+    handle_l, handle_r = g("handle_length", 74.0), g("handle_radius", 6.4)
+    reach = handle_l / 2 + props.GLASS_NECK + props.GLASS_RIM + lens_r
+    rpose = child.named_pose("eye_lens", side=side, glass_reach=reach, handle_radius=handle_r)
+    rface = dict(eye_open=1.0, lower_lid=0.2, brow_raise=0.45, brow_inner=0.3, smile=0.5, mouth_open=0.1, pupil=0.48)
+    r_at = st.on_ground(g("rafi_x", 1300.0), g("rafi_depth", 2150.0))
+    rafi = child.make_child(coll, "summer", rpose, rface, lod=g("rafi_lod", 0), location=tuple(r_at),
+                            rotation=g("rafi_turn", -12.0), name="Rafi", look_at=tuple(c.clover_at), lens_to=tuple(eye))
+    glass = props.magnifying_glass(coll, lens_radius=lens_r, focal_length=100.0 * sc, handle_length=handle_l,
+                                   handle_radius=handle_r)
+    child.place_in_hand(rafi, side, glass)
+    bpy.context.view_layer.update()
+    rg = child.rig_of(rafi)
+    Mr = np.array(rafi.matrix_world)
+    _key.update({"Rafi's face": _proxy("key.rafi.head", apply(Mr, apply(rg.F["head"], HEAD_BALL))),
+                 "Rafi's hand on the glass": _proxy("key.rafi.hand.R", apply(Mr, apply(rg.F["hand_R"], HAND_BOX))),
+                 "Rafi's hand on his knee": _proxy("key.rafi.hand.L", apply(Mr, apply(rg.F["hand_L"], HAND_BOX))),
+                 "Rafi's glass": glass})
+    top = apply(Mr, apply(rg.F["head"], [0.0, 8.0, 100.0]))
+    STATS.update({"rafi head top": _px(st.pixel(top)[0]), "rafi feet": _px(st.pixel(r_at)[0]),
+                  "rafi lens": _px(st.pixel(np.array(props.lens_object(glass).matrix_world.translation))[0])})
+    c.take_focus(float(r_at[1] - eye[1]), "Rafi")
+
+
+def _garden(g, c):
+    """The garden: clover from the lens back to Rafi, the lavender bed down the left, the tree at the far hedge.
+    Test aid: --set without=lawn+clover+bed leaves parts of it out (make_garden's parts, and bed for the lavender
+    bed), to see what each costs."""
+    coll, st = bpy.context.scene.collection, c.st
+    eye = st.eye
+    W, H = SIZE
+    tree_at = st.on_ground(g("tree_x", 2120.0), g("tree_depth", 9000.0))
+    faces = tree_at + np.array([-900.0, -3000.0, 0.0])                         # its entrance looks back down the garden
+    bath_at = st.on_ground(g("bath_x", 3040.0), g("bath_depth", 5200.0))
+    # the bed runs away from the camera down the left of the back page, its lawn side a line that closes on
+    # the middle of the picture with distance
+    bed_turn = g("bed_turn", 104.0)
+    bed_at = np.array([g("bed_cx", -1060.0), g("bed_cy", 1900.0), 0.0])
+    house_at = st.on_ground(g("house_x", 130.0), g("house_depth", 13200.0))
+    layout = dataclasses.replace(
+        garden.Layout(), extent=(-5600.0, -1500.0, 5600.0, g("far_edge", 9700.0)),
+        tree=(float(tree_at[0]), float(tree_at[1])), tree_faces=(float(faces[0]), float(faces[1])),
+        clover_patch=(0.0, 1300.0, g("patch_radius", 3400.0)),
+        bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1700.0), g("bed_width", 450.0), bed_turn),
+        birdbath=(float(bath_at[0]), float(bath_at[1])),
+        house=(float(house_at[0]), float(house_at[1])), house_yaw=g("house_yaw", -20.0))
+    view = garden.View(eye, eye + FWD * 100.0, lens=st.lens, aspect=W / H, shift_y=st.shift_y)
+    without = str(g("without", "")).split("+")
+    # the bed is planted here (_lavender), and the bean row is left out: from here its canes would stand as a
+    # trellis right behind Clover's face
+    include = [k for k in ("ground", "lawn", "clover", "flowers", "birdbath", "tree", "house", "hedge") if k not in without]
+    clear = [(0.0, 0.0, g("clear", 420.0))]                                     # no dandelion right in front of the lens
+    gd = garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=layout,
+                            clear=clear, density=g("density", 1.0), near=0.0, include=include,
+                            tree=dict(season="spring", height=g("tree_height", 1550.0), spread=g("tree_spread", 2500.0),
+                                      petal_fall=0.0, canopy=g("canopy", 1.0), openness=g("openness", 0.72)))
+    if gd.tree is not None:
+        # the trunk and limbs sit in the crown's shade: lift them a little so they read from here
+        light.shade_lift(bpy.data.materials[f"{gd.tree.name}.bark"], g("tree_lift", 0.3))
+        _key["the trunk"] = gd.tree.trunk
+    if "bed" not in without:
+        _lavender(g, st, coll, layout)
+
+
+def build(params):
+    _key.clear()
+    STATS.clear()
+    g = params.get
+    on = {stage: bool(int(g(stage, 1))) for stage in STAGES}
+    st = frame.Level((0.0, 0.0, g("cam_z", 62.0)), SIZE, fov=g("fov", 62.0), horizon=g("horizon", 1090.0))
+    d_c = st.depth(g("clover_ppu", 148.0))                                          # Clover's depth and place, read once
+    clover_at = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)
+    sun = _light(g, st)
     cam = st.camera(clip=(0.5, 200000.0))
-    glint = eyes.material(g("glint", 3.0))
-
-    # ---- Clover: flying out of the picture toward the reader and the book's opening edge, her face to the camera
-    focus = g("focus", 0.0)
-    if only in ("", "clover"):
-        pose = dict(yaw=g("yaw", 30.0), pitch=g("pitch", 10.0), roll=g("roll", 5.0),
-                    head_turn=g("head_turn", -32.0), head_nod=g("head_nod", -2.0), head_tilt=g("head_tilt", 6.0),
-                    wing_raise=g("wing_raise", 58.0), wing_sweep=g("wing_sweep", 16.0), wing_twist=g("wing_twist", -48.0),
-                    # her far wings lower and forward, so all four clear her head from here
-                    wings={"fore.L": (g("fl_raise", 48.0), g("fl_sweep", -14.0), g("fl_twist", 40.0)),
-                           "hind.L": (g("hl_raise", 26.0), g("hl_sweep", -28.0), g("hl_twist", 30.0))},
-                    leg_tuck=g("leg_tuck", 0.85), abdomen_curl=g("abdomen_curl", 10.0), antenna_perk=g("antenna_perk", 4.0),
-                    # the back legs hang and spread, the baskets turned out to the reader
-                    legs={"hind": ("fk", (g("hf_az", -30.0), g("hf_dep", 34.0)), (g("ht_az", -58.0), g("ht_dep", 66.0)),
-                                   (g("hp_az", -80.0), g("hp_dep", 34.0))),
-                          # the middle ones hang under her, clear of the pellets
-                          "mid": ("fk", (g("mf_az", 10.0), g("mf_dep", 50.0)), (g("mt_az", -5.0), g("mt_dep", 80.0)),
-                                  (g("mp_az", -35.0), g("mp_dep", 50.0))),
-                          # and the front ones are thrown up and out
-                          "front": ("fk", (g("ff_az", 48.0), g("ff_dep", 42.0)), (g("ft_az", 62.0), g("ft_dep", -38.0)),
-                                    (g("fp_az", 72.0), g("fp_dep", 15.0)))})
-        face = dict(eye_open=g("eye_open", 0.97), eye_size=g("eye_size", 1.08), smile=g("smile", 1.0),
-                    mouth_open=g("mouth_open", 0.8), mouth_width=g("mouth_width", 1.1), brow_tilt=g("brow_tilt", 5.0),
-                    lower_lid=g("lower_lid", 0.3), blush=g("blush", 1.4))
-        # the tip of her left antenna is held out to the picture's right, across the line of sight, against the sky
-        head_c = clover_at + np.array([0.74, -1.2, 0.5])
-        curl_at = head_c + rt * g("curl_right", 1.25) + UP * g("curl_up", 1.55) + fwd * g("curl_back", -0.15)
-        pose.update(antenna_target={"L": tuple(curl_at)}, curl_face=tuple(eye))   # and its loop lies flat to the camera
-        clover = bee.make_bee(coll, "clover", pose, face, pollen=g("pollen", 0.6), pellets=g("pellets", 1.4), seed=7,
-                              lod=0, location=tuple(clover_at), name="Clover", fuzz_density=g("fuzz_density", 7000.0),
-                              pollen_size=g("pollen_size", 1.2),
-                              design={"curl_radius": g("curl_radius", 0.26), "antenna_width": g("antenna_width", 1.15)})
-        loop = bee.antenna_loop(clover)
-        bee.pack_pellets(clover, coll, g("grains", 340), 1)
-        _fine_veins(clover, coll, g("vein_thin", 0.7), g("vein_alpha", 0.4), g("vein_edge_alpha", 0.55), "#7a4a20")
-        bpy.context.view_layer.update()
-        c_eyes = bee.eye_objects(clover)
-        face_at = _bee_light(g, "clover", clover, sun)
-        focus = focus or float(face_at[1] - eye[1]) + g("focus_bias", 0.25)
-        _glints(c_eyes, lambda out: (0.9 * out - 0.6 * fwd + 0.7 * UP - 0.35 * rt, 0.9 * out - 0.6 * fwd - 0.55 * UP + 0.3 * rt),
-                g("glint_size", 0.18), 0.02, glint)
-        _key.update({"Clover": clover, "Clover's face": c_eyes, "the pollen pellets": bpy.data.objects["Clover.pellets"],
-                     "the curl": _proxy("key.curl", loop)})
-        curl = st.pixel(loop)[0]
-        STATS.update({"clover depth": round(d_c, 2), "clover face": _px(st.pixel(face_at)[0]),
-                      "clover curl": _px(curl.mean(0)), "clover curl size": _px(np.ptp(curl, axis=0))})
-    _mem(g, "Clover")
-
-    # ---- Auntie Marigold: hovering among the lavender on the back, turned to watch Clover go
-    if only in ("", "marigold"):
-        d_m = g("marigold_depth", 56.0)
-        at_true = st.point(g("marigold_x", 850.0), g("marigold_y", 830.0), d_m)
-        # the same Marigold on the same line of sight, nearer and smaller in proportion: her picture is unchanged
-        # (a figure scaled about the camera looks the same) and only her sharpness is: pull=0 is her true place
-        s_m = 1.0 - g("marigold_pull", 0.9) * (1.0 - (focus or d_m) / d_m)
-        at = eye + (at_true - eye) * s_m
-        pose = dict(yaw=g("m_yaw", 52.0), pitch=g("m_pitch", 14.0), roll=g("m_roll", -4.0),
-                    head_turn=g("m_head_turn", -24.0), head_nod=g("m_head_nod", 0.0), head_tilt=g("m_head_tilt", 5.0),
-                    wing_raise=g("m_wing_raise", 60.0), wing_sweep=g("m_wing_sweep", 22.0), wing_twist=g("m_wing_twist", -40.0),
-                    wings={"fore.L": (46.0, -8.0, 34.0), "hind.L": (26.0, -24.0, 26.0)},
-                    leg_tuck=g("m_leg_tuck", 0.5), abdomen_curl=8.0)
-        marigold = bee.make_bee(coll, "marigold", pose, bee.expression("warm_smile", eye_open=0.9), seed=12, lod=0,
-                                location=tuple(at), scale=s_m, name="Marigold", fuzz_density=g("m_fuzz_density", 4500.0),
-                                fuzz_width=g("m_fuzz_width", 1.25), design={"antenna_width": g("m_antenna_width", 1.3)})
-        bpy.context.view_layer.update()
-        m_eyes = bee.eye_objects(marigold)
-        m_face = _bee_light(g, "marigold", marigold, sun)
-        _glints(m_eyes, lambda out: (0.9 * out - 0.6 * fwd + 0.7 * UP - 0.35 * rt, 0.9 * out - 0.6 * fwd - 0.55 * UP + 0.3 * rt),
-                g("glint_size", 0.18), 0.02, glint)                                 # in her own units: they shrink with her
-        _key.update({"Marigold": marigold, "Marigold's face": m_eyes})
-        STATS.update({"marigold depth": d_m, "marigold scale": round(s_m, 3), "marigold face": _px(st.pixel(m_face)[0]),
-                      "marigold ppu": round(st.ppu(d_m), 1)})
-        if only == "marigold":
-            focus = float(m_face[1] - eye[1])
-    _mem(g, "Marigold")
-
-    # ---- Rafi, far off in the clover: crouched and still, his glass to his eye, watching Clover go
-    if only in ("", "rafi"):
-        side = "R"
-        sc = g("glass_scale", 1.35)
-        lens_r = props.GLASS_LENS_R * sc
-        handle_l, handle_r = g("handle_length", 74.0), g("handle_radius", 6.4)
-        reach = handle_l / 2 + props.GLASS_NECK + props.GLASS_RIM + lens_r
-        rpose = child.named_pose("eye_lens", side=side, glass_reach=reach, handle_radius=handle_r)
-        rface = dict(eye_open=1.0, lower_lid=0.2, brow_raise=0.45, brow_inner=0.3, smile=0.5, mouth_open=0.1, pupil=0.48)
-        r_at = st.on_ground(g("rafi_x", 1300.0), g("rafi_depth", 2150.0))
-        rafi = child.make_child(coll, "summer", rpose, rface, lod=g("rafi_lod", 0), location=tuple(r_at),
-                                rotation=g("rafi_turn", -12.0), name="Rafi", look_at=tuple(clover_at), lens_to=tuple(eye))
-        glass = props.magnifying_glass(coll, lens_radius=lens_r, focal_length=100.0 * sc, handle_length=handle_l,
-                                       handle_radius=handle_r)
-        child.place_in_hand(rafi, side, glass)
-        bpy.context.view_layer.update()
-        rg = child.rig_of(rafi)
-        Mr = np.array(rafi.matrix_world)
-        _key.update({"Rafi's face": _proxy("key.rafi.head", apply(Mr, apply(rg.F["head"], HEAD_BALL))),
-                     "Rafi's hand on the glass": _proxy("key.rafi.hand.R", apply(Mr, apply(rg.F["hand_R"], HAND_BOX))),
-                     "Rafi's hand on his knee": _proxy("key.rafi.hand.L", apply(Mr, apply(rg.F["hand_L"], HAND_BOX))),
-                     "Rafi's glass": glass})
-        top = apply(Mr, apply(rg.F["head"], [0.0, 8.0, 100.0]))
-        STATS.update({"rafi head top": _px(st.pixel(top)[0]), "rafi feet": _px(st.pixel(r_at)[0]),
-                      "rafi lens": _px(st.pixel(np.array(props.lens_object(glass).matrix_world.translation))[0])})
-        if only == "rafi":
-            focus = float(r_at[1] - eye[1])
-    _mem(g, "Rafi")
-
-    # ---- the garden: clover from the lens back to Rafi, the lavender bed down the left, the tree at the far hedge
-    if only in ("", "garden"):
-        tree_at = st.on_ground(g("tree_x", 2120.0), g("tree_depth", 9000.0))
-        faces = tree_at + np.array([-900.0, -3000.0, 0.0])                         # its entrance looks back down the garden
-        bath_at = st.on_ground(g("bath_x", 3040.0), g("bath_depth", 5200.0))
-        # the bed runs away from the camera down the left of the back page, its lawn side a line that closes on
-        # the middle of the picture with distance
-        bed_turn = g("bed_turn", 104.0)
-        bed_at = np.array([g("bed_cx", -1060.0), g("bed_cy", 1900.0), 0.0])
-        house_at = st.on_ground(g("house_x", 130.0), g("house_depth", 13200.0))
-        layout = dataclasses.replace(
-            garden.Layout(), extent=(-5600.0, -1500.0, 5600.0, g("far_edge", 9700.0)),
-            tree=(float(tree_at[0]), float(tree_at[1])), tree_faces=(float(faces[0]), float(faces[1])),
-            clover_patch=(0.0, 1300.0, g("patch_radius", 3400.0)),
-            bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1700.0), g("bed_width", 450.0), bed_turn),
-            birdbath=(float(bath_at[0]), float(bath_at[1])),
-            house=(float(house_at[0]), float(house_at[1])), house_yaw=g("house_yaw", -20.0))
-        view = garden.View(eye, eye + fwd * 100.0, lens=st.lens, aspect=W / H, shift_y=st.shift_y)
-        without = str(g("without", "")).split("+")
-        # the bed is planted here (_lavender), and the bean row is left out: from here its canes would stand as a
-        # trellis right behind Clover's face
-        include = [k for k in ("ground", "lawn", "clover", "flowers", "birdbath", "tree", "house", "hedge") if k not in without]
-        clear = [(0.0, 0.0, g("clear", 420.0))]                                     # no dandelion right in front of the lens
-        gd = garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=view, layout=layout,
-                                clear=clear, density=g("density", 1.0), near=0.0, include=include,
-                                tree=dict(season="spring", height=g("tree_height", 1550.0), spread=g("tree_spread", 2500.0),
-                                          petal_fall=0.0, canopy=g("canopy", 1.0), openness=g("openness", 0.72)))
-        if gd.tree is not None:
-            # the trunk and limbs sit in the crown's shade: lift them a little so they read from here
-            light.shade_lift(bpy.data.materials[f"{gd.tree.name}.bark"], g("tree_lift", 0.3))
-            _key["the trunk"] = gd.tree.trunk
-        if "bed" not in without:
-            _lavender(g, st, coll, layout)
-    else:
+    c = _Cover(st, sun, eyes.material(g("glint", 3.0)), d_c, clover_at, focus=g("focus", 0.0))
+    for stage, make, label in (("clover", _clover, "Clover"), ("marigold", _marigold, "Marigold"), ("rafi", _rafi, "Rafi")):
+        if on[stage]:
+            make(g, c)
+        _mem(g, label)
+    if on["garden"]:
+        _garden(g, c)
+    else:                                                                           # a plain lawn under whoever is there
         kit.grid(2, 2, lambda u, v: np.stack([(u - 0.5) * 6e4, (v - 0.5) * 6e4, np.zeros_like(u)], -1)).to_object(
             "ground", material=kit.mat_soft("ground", "#5c7a3a", rough=0.95, spec=0.05))
     _mem(g, "the garden")
 
-    # ---- the lens: sharp on Clover's face, and open just far enough that the far garden is `blur` pixels soft
-    focus = focus or 18.0
+    # ---- the lens: sharp on the focus (Clover's face), and open just far enough that the far garden is `blur` pixels
+    # soft
+    focus = c.focus or 18.0
     kit.depth_of_field(cam, focus, g("blur", 12.0) * focus / (2.0 * st.k))
-    STATS["focus"] = round(float(focus), 2)
+    STATS.update({"focus": round(float(focus), 2), "focus on": c.focus_on or "none"})
     print("stage:", STATS, flush=True)
     _mem(g, "the build")
     _census(g)
