@@ -67,7 +67,8 @@ SPREAD = True
 STAGES = ("rafi", "model", "garden", "front")
 UP = np.array([0.0, 0.0, 1.0])
 _key = {}
-STATS = {}     # what the last stage() solved: pixel places and sizes, for layout checks without a render
+STATS = {}     # the report of the last build: what stage() solved (pixel places and sizes) and what the stages
+               # measured, for layout checks without a render. Nothing reads it back
 
 # where Clover's toes stand on the flower head (her left side: x to her left, y to her back, her own units)
 FEET = {"front": (1.16, -1.26), "mid": (1.70, 0.10), "hind": (1.44, 1.80)}
@@ -158,7 +159,7 @@ def stage(g):
     return st, pose, dict(scale=scale, lens_radius=lens_r, handle_length=handle_l, handle_radius=handle_r, reach=reach,
                           turn=turn, hands={s: apply(Mroot, apply(rig.F[f"hand_{s}"], HAND_BOX)) for s in ("L", "R")},
                           head=apply(Mroot, apply(rig.F["head"], HEAD_BALL)),
-                          grip=Mroot @ G @ kit.frame((0.0, 0.0, 0.0), rot("y", rig.grip_roll["L"])))
+                          grip=Mroot @ G @ kit.frame((0.0, 0.0, 0.0), rot("y", rig.grip_roll["L"])), lens=lens)
 
 
 # the clover head behind the glass (flora.clover_ball): coarser florets than the kit's (16 rings of 12 sides), each
@@ -392,13 +393,17 @@ def _lamp_seen(name, at, to, size, radiance, color, coll):
 
 @dataclasses.dataclass
 class _Page:
-    """What the stages share: the staging solved once (stage(): the camera, Rafi's pose, the glass's numbers), and
-    where the lens stands once the glass is built (_rafi, or _glass_alone without him)."""
+    """What the stages share: the staging solved once (stage(): the camera, Rafi's pose, the glass's numbers), where
+    the lens stands once the glass is built (_rafi, or _glass_alone without him), and what stages measure for the
+    report (STATS, which build fills and nothing reads back)."""
     st: object                   # the level camera (frame.Level)
     pose: dict                   # Rafi's pose
-    gl: dict                     # the glass's numbers, his hands and head for the layout check (stage())
-    lens_at: np.ndarray = None   # the lens's centre
+    gl: dict                     # the glass's numbers, his hands and head for the layout check, and where the lens
+                                 # is to be ("lens") (stage())
+    lens_at: np.ndarray = None   # the lens's centre: the built glass's, or gl["lens"] with no glass built
     away: np.ndarray = None      # from the camera toward the lens
+    clover_ppu: float = None     # pixels per unit of Clover's own size, as the lens shows her (_model)
+    entrance: list = None        # the hive entrance's pixel (_garden)
 
 
 def _light(g, st):
@@ -569,7 +574,7 @@ def _model(g, p):
     _key.update({"Clover": clover})
     # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
     behind, far = g("behind", 0.66), float(np.linalg.norm(lens_at - eye))
-    STATS["clover_ppu"] = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
+    p.clover_ppu = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
 
 
 def _garden(g, p):
@@ -616,7 +621,7 @@ def _garden(g, p):
         ring = [apply(E, np.array([hole_r * math.cos(t), hole_r * math.sin(t), 0.0]))
                 for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
         _key["the entrance"] = _proxy("key.entrance", ring)
-        STATS["entrance"] = st.pixel(E[:3, 3])[0].round().tolist()
+        p.entrance = st.pixel(E[:3, 3])[0].round().tolist()
         if g("tree_lift", 0.12) > 0.0:
             light.shade_lift(gd.tree.wood, g("tree_lift", 0.12))                # the bark reads at this distance
 
@@ -655,7 +660,7 @@ def build(params):
     elif on["model"]:
         _glass_alone(g, p)
     else:
-        p.lens_at = np.array(STATS["lens_world"])
+        p.lens_at = np.array(gl["lens"])
     p.away = unit(p.lens_at - st.eye)
     _mem(g, "Rafi")
     if on["model"]:
@@ -669,6 +674,7 @@ def build(params):
     _mem(g, "the garden")
     if on["front"]:
         _front(g, p)
+    STATS.update({k: v for k, v in (("clover_ppu", p.clover_ppu), ("entrance", p.entrance)) if v is not None})
 
     _camera_light_only()
     _camera_light_only([m for m in (bpy.data.materials.get("h01.bowl"), bpy.data.materials.get("h01.glint")) if m])
