@@ -129,7 +129,7 @@ src/storybook3d/      the package: core geometry and materials, frame, layout, s
 src/storybook3d/cast/ characters
 src/storybook3d/sets/ places and plants
 examples/             one shot per part of the kit
-books/honey/          the sample book's shot plan
+books/honey/          the sample book's shot plan (SHOTS.md) and one shot module per finished page
 tests/                the rules, the words band, camera mapping, and a build-render-verify round trip
 tools/                release (wheel, hashed requirements, release.json), deliver (pages for the sample books),
                       bench, wheelcheck, canon, q (an optional machine-wide queue for heavy work)

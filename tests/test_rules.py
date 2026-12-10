@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CODE = sorted(p for d in ("src", "examples", "tests") for p in (ROOT / d).rglob("*.py"))
-TEXT = sorted(p for d in ("src", "examples", "docs", "books", "tests") for p in (ROOT / d).rglob("*")
-              if p.suffix in (".py", ".md"))
+DIRS = ("src", "examples", "docs", "books", "tests")
+CODE = sorted(p for d in DIRS for p in (ROOT / d).rglob("*.py"))
+TEXT = sorted(p for d in DIRS for p in (ROOT / d).rglob("*") if p.suffix in (".py", ".md"))
 
 
 def dotted(node):
