@@ -1,5 +1,5 @@
 """Static rules every source file keeps (docs/KIT.md): meshes from arrays only, no per-process randomness, no
-absolute home paths."""
+absolute home paths, and no import of film3d from storybook3d."""
 import ast
 import re
 import unittest
@@ -53,6 +53,25 @@ class Rules(unittest.TestCase):
                     names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
                     if any(n == "random" or n.startswith("random.") for n in names):
                         hits.append(f"{p.relative_to(ROOT)}:{node.lineno} import random")
+        self.assertEqual(hits, [])
+
+    def test_storybook3d_never_imports_film3d(self):
+        # film3d is built on storybook3d, in the same repository. Imports go one way only, so storybook3d keeps
+        # working, and keeps its pictures, without film3d.
+        hits = []
+        for p in sorted((ROOT / "src" / "storybook3d").rglob("*.py")):
+            for node in ast.walk(ast.parse(p.read_text(), str(p))):
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or ""] if node.level == 0 else []
+                elif (isinstance(node, ast.Call) and dotted(node.func) in ("__import__", "importlib.import_module")
+                      and node.args and isinstance(node.args[0], ast.Constant)):
+                    names = [str(node.args[0].value)]
+                else:
+                    continue
+                if any(n == "film3d" or n.startswith("film3d.") for n in names):
+                    hits.append(f"{p.relative_to(ROOT)}:{node.lineno}")
         self.assertEqual(hits, [])
 
     def test_no_home_paths(self):

@@ -5,9 +5,12 @@
 Writes dist/v<version>/:
   storybook_3d-<version>-py3-none-any.whl     the kit (pure Python; the build is reproducible byte for byte)
   storybook-3d-<version>-requirements.txt     every runtime dependency, pinned, with sha256s (uv export)
-  release.json                                URLs, sha256s, commit, Python, platform, pins, and the sha256 of every
-                                              kit module inside the wheel (tools/deliver.py checks page records
-                                              against them)
+  release.json                                URLs, sha256s, commit, Python, platform, pins, the commands the wheel
+                                              installs ([project.scripts]), and the sha256 of every
+                                              Python file of every module the wheel ships (tools/deliver.py checks
+                                              page records against them)
+The modules are the ones uv_build's module-name names in pyproject.toml, one name or a list of names
+(tools/wheelcheck.py reads it); the release is refused when the wheel lacks one of them or a console script.
 The files are uploaded as-is to the GitHub release v<version> of --repo; the URLs in release.json point there.
 Refuses to build from a working tree whose kit sources differ from the commit, unless --allow-dirty (for a dry run).
 """
@@ -21,6 +24,8 @@ import sys
 import tomllib
 import zipfile
 from pathlib import Path
+
+from wheelcheck import missing, shipped
 
 ROOT = Path(__file__).resolve().parent.parent
 PINS = ("bpy", "numpy", "Pillow")
@@ -54,11 +59,15 @@ def main():
     text = subprocess.run(["uv", "export", "--format", "requirements-txt", "--no-default-groups", "--no-emit-project",
                            "--no-header"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     req.write_text(text)
+    lacks = missing(wheel)
+    if lacks:
+        sys.exit(f"the wheel lacks what pyproject.toml ships: {', '.join(lacks)}")
 
     modules = {}
+    tops = tuple(f"{m}/" for m in shipped())
     with zipfile.ZipFile(wheel) as z:
         for n in sorted(z.namelist()):
-            if n.startswith("storybook3d/") and n.endswith(".py"):
+            if n.startswith(tops) and n.endswith(".py"):
                 modules[n] = hashlib.sha256(z.read(n)).hexdigest()
     base = f"https://github.com/{a.repo}/releases/download/v{version}"
     release = {
@@ -66,7 +75,7 @@ def main():
         "version": version,
         "commit": git("rev-parse", "HEAD")[:12],
         "dirty": bool(dirty),
-        "command": "storybook3d",
+        "commands": sorted(project.get("scripts", {})),                           # the console scripts it installs
         "python": platform.python_version(),
         "platform": f"{sys.platform}-{platform.machine()}",
         "wheel": f"{base}/{wheel.name}",

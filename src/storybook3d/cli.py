@@ -14,8 +14,8 @@ shot by its path inside its git repository, with the commit, a hash of every sou
 every setting that affects the pixels; it holds no absolute paths.
 
 build builds the shot as render would and stops there: it prints the build time, the build's deep hash, each key
-object's box on the canvas, the layout problems and the build's peak memory, in seconds rather than a render's
-minutes. It exits 0 with no layout problems, 1 with some, 2 when the shot adds no camera.
+object's box on the canvas, the layout problems, the shot's own picture problems and the build's peak memory, in
+seconds rather than a render's minutes. It exits 0 with no layout or picture problems, 1 with some, 2 when the shot adds no camera.
 
 render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
 ("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
@@ -31,12 +31,23 @@ one process agrees (light linking did this on one page), and a single verify can
 runs gave each result (image and build) and where the runs are kept, and exits 0 when all agree, 1 when they differ,
 2 when a run fails or fewer than 2 runs are asked for. In a reused --out-dir it replaces run<N>.png and run<N>.json.
 
+render, build, verify and repeat are also functions of this module, for a command built on this one: each takes a
+shot (verify a record) and options, and returns the record or a report. main() is a thin argparse wrapper over them.
+The record names the command that wrote it ("cli", "storybook3d" unless the caller names its own) and holds the
+caller's own package beside storybook3d under "versions" when the caller adds it. build's report lists what each
+datablock contributes to the build's hash ("parts", from storybook3d.scenehash.scene_digest). render(hide=[...])
+leaves out of the render every object whose name starts with one of the prefixes, for finding which part of a scene
+does something; the record names them under "hidden", verify hides them again, and tools/deliver.py refuses the
+page.
+
 A shot module defines build(params) and may define:
   SIZE = (3200, 1600)        canvas size in pixels (--width/--height override)
   SAMPLES = 64               Cycles samples (--samples overrides); ADAPTIVE_THRESHOLD = 0.01
   WORDS = "top"              where the words go: "top", "bottom" or None
   SPREAD = True              a two-page spread (checked for the fold strip); False for a single picture
   key_objects() -> {label: object or [objects]}   checked against the fold strip, the words band and the edges
+  picture_problems(W, H) -> [str]   the shot's own checks of the built picture on a W x H canvas; render and build
+                             print them ("picture: ...") and record them with the layout problems
 params holds the --set values plus width, height and samples.
 """
 import argparse
@@ -53,6 +64,7 @@ from typing import NamedTuple
 
 PACKAGE = Path(__file__).resolve().parent
 TILE = 1024
+DENOISER = "OpenImageDenoise CPU, fast prefilter, albedo+normal"
 
 
 def _value(s):
@@ -139,8 +151,15 @@ def load_shot(path):
     return mod
 
 
+class CannotRun(Exception):
+    """A command could not do its work: the shot added no camera, a record's shot or sources are missing or have
+    changed, or a render it started failed. The message says why; it is empty when a failed render has already
+    printed the reason."""
+
+
 class Built(NamedTuple):
-    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time and deep hash."""
+    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time, the deep hash, each
+    part's hash and the names of the objects hidden from the render."""
     mod: object
     W: int
     H: int
@@ -148,11 +167,14 @@ class Built(NamedTuple):
     params: dict
     secs: float
     build_sha256: str
+    parts: dict
+    hidden: list
 
 
-def _build(shot, width=None, height=None, samples=None, sets=()):
+def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
     """Build the shot in an empty scene, as render and build both do. A size or samples left None is the shot's own
-    (SIZE, SAMPLES); `sets` are "key=value" shot parameters."""
+    (SIZE, SAMPLES); `sets` are "key=value" shot parameters. Objects whose names start with a `hide` prefix are
+    hidden from the render before the build is hashed, so build_sha256 describes the scene that renders."""
     import bpy
 
     from . import scenehash
@@ -173,20 +195,27 @@ def _build(shot, width=None, height=None, samples=None, sets=()):
     t0 = time.monotonic()
     mod.build(params)
     build_secs = time.monotonic() - t0
-    build_sha256, _ = scenehash.scene_digest()
-    return Built(mod, W, H, samples, params, build_secs, build_sha256)
+    if isinstance(hide, str):
+        raise TypeError("hide takes a list of name prefixes, not one string")
+    hidden = sorted(ob.name for ob in bpy.data.objects if ob.name.startswith(tuple(hide))) if hide else []
+    for name in hidden:
+        bpy.data.objects[name].hide_render = True
+    build_sha256, parts = scenehash.scene_digest()
+    return Built(mod, W, H, samples, params, build_secs, build_sha256, parts, hidden)
 
 
 def _layout(mod, W, H):
-    """The words band the shot asks for, and its key objects' boxes and layout problems."""
+    """The words band the shot asks for, its key objects' boxes and layout problems, and the problems the shot's
+    own picture_problems(W, H) finds, when it defines one."""
     from . import layout
 
     words = getattr(mod, "WORDS", "top")
-    if not hasattr(mod, "key_objects"):
-        return words, {}, []
-    boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
-                                   fold=getattr(mod, "SPREAD", True))
-    return words, boxes, problems
+    boxes, problems = {}, []
+    if hasattr(mod, "key_objects"):
+        boxes, problems = layout.check(mod.key_objects(), words=words, canvas=layout.Canvas(W, H),
+                                       fold=getattr(mod, "SPREAD", True))
+    picture = list(mod.picture_problems(W, H)) if hasattr(mod, "picture_problems") else []
+    return {"words": words, "boxes": boxes, "problems": problems, "picture_problems": picture}
 
 
 def _linked(scene):
@@ -205,26 +234,49 @@ def _linked(scene):
     return sorted(out)
 
 
-def render(a):
+def _peak_mb():
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)
+
+
+def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=None, adaptive_threshold=None,
+           threads=8, seed=0, denoise=True, sets=(), hide=(), cli="storybook3d", versions=None):
+    """Build the shot in an empty scene, render it with Cycles on the CPU to the PNG `out`, write the record beside
+    it as <out>.json, and return the record (a dict).
+
+    width, height, samples and adaptive_threshold left None are the shot's own (SIZE, SAMPLES, ADAPTIVE_THRESHOLD);
+    scale renders at a fraction of that size, for previews; crop is [x, y, w, h] in full-size pixels; sets are
+    "key=value" shot parameters, as --set takes them. Settings the shot makes in build() (view transform, look,
+    exposure, bounces) stay as it made them: render sets only the ones below, which fix the pixels, after the
+    build, and the record keeps the view transform, look and exposure the shot left. Every object whose name starts
+    with one of the `hide` prefixes is left out of the render, and the record lists the names under "hidden" (a
+    debugging aid: tools/deliver.py refuses such a page). `cli` names the command in the
+    record, and `versions` ({package: version}) adds the caller's own packages to the record's versions. The layout
+    and picture problems and the linked lamps are printed to stderr before the render starts, since a full-size
+    render takes minutes. Raises CannotRun when the shot adds no camera, and ValueError when `versions` names a
+    package the record already holds."""
     import bpy
 
-    from . import canon
+    from . import __version__, canon
 
-    mod, W, H, samples, params, build_secs, build_sha256 = _build(a.shot, a.width, a.height, a.samples, a.set)
-    threshold = a.adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
+    clash = sorted(set(versions or {}) & {"bpy", "bpy_build", "python", "numpy", "pillow", "storybook3d"})
+    if clash:
+        raise ValueError(f"versions adds the caller's packages; {', '.join(clash)} the record holds already")
+    mod, W, H, samples, params, build_secs, build_sha256, _, hidden = _build(shot, width, height, samples, sets,
+                                                                             hide)
+    threshold = adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
     scene = bpy.context.scene
     if scene.camera is None:
-        sys.exit("the shot added no camera")
+        raise CannotRun("the shot added no camera")
 
     r = scene.render
     r.resolution_x, r.resolution_y = W, H
-    r.resolution_percentage = round(a.scale * 100)
-    if a.crop:
-        x, y, w, h = a.crop
+    r.resolution_percentage = round(scale * 100)
+    if crop:
+        x, y, w, h = crop
         r.use_border, r.use_crop_to_border = True, True
         r.border_min_x, r.border_max_x = x / W, (x + w) / W
         r.border_min_y, r.border_max_y = 1 - (y + h) / H, 1 - y / H
-    r.threads_mode, r.threads = "FIXED", a.threads
+    r.threads_mode, r.threads = "FIXED", threads
     r.use_persistent_data = False
     r.use_stamp = False
     r.image_settings.file_format, r.image_settings.color_mode, r.image_settings.color_depth = "PNG", "RGB", "8"
@@ -233,22 +285,24 @@ def render(a):
     c.device = "CPU"
     c.samples = samples
     c.use_adaptive_sampling, c.adaptive_threshold = True, threshold
-    c.seed, c.use_animated_seed = a.seed, False
+    c.seed, c.use_animated_seed = seed, False
     c.use_auto_tile, c.tile_size = True, TILE
-    c.use_denoising = not a.no_denoise
+    c.use_denoising = denoise
     c.denoiser, c.denoising_use_gpu = "OPENIMAGEDENOISE", False
     # FAST: one OIDN filter instead of three (albedo and normal are not prefiltered). At 3200 x 1600 it peaks about
     # 2 GB lower than ACCURATE; A/B on the garden, the entrance and the portrait's fuzz found no visible difference.
     c.denoising_prefilter, c.denoising_input_passes = "FAST", "RGB_ALBEDO_NORMAL"
 
-    words, boxes, problems = _layout(mod, W, H)
-    for p in problems:
+    layout = _layout(mod, W, H)
+    for p in layout["problems"]:
         print(f"layout: {p}", file=sys.stderr)
+    for p in layout["picture_problems"]:
+        print(f"picture: {p}", file=sys.stderr)
     linked = _linked(scene)
     for line in linked:
         print(f"linked: {line}", file=sys.stderr)
 
-    out = Path(a.out)
+    out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / "raw.png"
@@ -259,33 +313,70 @@ def render(a):
         hashes = canon.canonicalize(str(raw), str(out))
 
     record = {
+        "cli": cli,
         "image": out.name,
         "png_sha256": hashes["png_sha256"],
         "pixels_sha256": hashes["pixels_sha256"],
         "size": hashes["size"],
         "build_sha256": build_sha256,
-        "source": {**source_record(a.shot, used_sources(a.shot)), "shot_params": {k: v for k, v in params.items()
-                                                             if k not in ("width", "height", "samples")}},
-        "settings": {"width": W, "height": H, "scale": a.scale, "crop": a.crop, "samples": samples,
-                     "adaptive_threshold": threshold, "seed": a.seed, "threads": a.threads, "tile_size": TILE,
-                     "denoiser": None if a.no_denoise else "OpenImageDenoise CPU, fast prefilter, albedo+normal",
-                     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look},
+        "source": {**source_record(shot, used_sources(shot)), "shot_params": {k: v for k, v in params.items()
+                                                           if k not in ("width", "height", "samples")}},
+        "settings": {"width": W, "height": H, "scale": scale, "crop": list(crop) if crop else None,
+                     "samples": samples, "adaptive_threshold": threshold, "seed": seed, "threads": threads,
+                     "tile_size": TILE, "denoiser": DENOISER if denoise else None,
+                     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look,
+                     "exposure": round(scene.view_settings.exposure, 6)},
         "versions": {"bpy": bpy.app.version_string, "bpy_build": bpy.app.build_hash.decode()
                      if isinstance(bpy.app.build_hash, bytes) else bpy.app.build_hash,
                      "python": sys.version.split()[0], "numpy": __import__("numpy").__version__,
-                     "pillow": __import__("PIL").__version__, "storybook3d": __import__(__package__).__version__},
-        "layout": {"words": words, "boxes": boxes, "problems": problems},
+                     "pillow": __import__("PIL").__version__, "storybook3d": __version__, **(versions or {})},
+        "layout": layout,
         "linked": linked,
+        "hidden": hidden,
         "seconds": {"build": round(build_secs, 1), "render": round(secs, 1)},
-        "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20),
+        "peak_rss_mb": _peak_mb(),
     }
     Path(str(out.with_suffix("")) + ".json").write_text(json.dumps(record, indent=2) + "\n")
-    print(f"sha256 {hashes['png_sha256']}  {out}")
+    return record
+
+
+def _render_command(**kw):
+    """render(**kw) as `storybook3d render` runs it: it prints `sha256 <hash>  <file>` and gives exit code 0, or
+    prints why and gives 1 when the shot adds no camera."""
+    try:
+        record = render(**kw)
+    except CannotRun as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"sha256 {record['png_sha256']}  {Path(kw['out'])}")
     return 0
 
 
-def verify(a):
-    rec_path = Path(a.record)
+def _in_new_process(stdout=None, **kw):
+    """Run render(**kw) in a new Python process, as `storybook3d render` would, and return its exit code. verify and
+    repeat render this way because a scene can render differently in a new process than in the one that built it
+    first. The options go as JSON on the child's stdin, so verify can repeat any render a record describes, including
+    one that a command built on this one made with options `storybook3d render` does not have, however many names it
+    hid. Raises CannotRun when the process cannot be started."""
+    code = ("import json, sys; from storybook3d.cli import _render_command; "
+            "sys.exit(_render_command(**json.load(sys.stdin)))")
+    try:
+        return subprocess.run([sys.executable, "-c", code], input=json.dumps(kw).encode(), stdout=stdout).returncode
+    except OSError as e:
+        raise CannotRun(f"could not start a new process to render in: {e}") from e
+
+
+def verify(record_path, out=None):
+    """Render the shot of the record at `record_path` (the JSON render wrote) again in a new process with the
+    record's settings, add the outcome to the record under "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
+    with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
+    exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
+    written before render could hide anything, and hides nothing.
+
+    The shot is looked for in the record's git repository, then under the current folder. Raises CannotRun when it
+    is not found, when the source files no longer hash to the record's source_sha256 (the record names the commit
+    to check out), or when the render fails."""
+    rec_path = Path(record_path)
     rec = json.loads(rec_path.read_text())
     src = rec["source"]
     top = _git(rec_path.parent, "rev-parse", "--show-toplevel")
@@ -296,93 +387,122 @@ def verify(a):
             shot = cand
             break
     if shot is None:
-        print(f"cannot find the shot {src['path']} (run from inside its repository)", file=sys.stderr)
-        return 2
+        raise CannotRun(f"cannot find the shot {src['path']} (run from inside its repository)")
     now = sources_sha256(src["files"], _repo_top(shot))
     if now != src["source_sha256"]:
-        print(f"the source files differ from the record (now {(now or 'a file is missing')[:16]}, recorded "
-              f"{src['source_sha256'][:16]}); check out commit {src['commit']}", file=sys.stderr)
-        return 2
+        raise CannotRun(f"the source files differ from the record (now {(now or 'a file is missing')[:16]}, recorded "
+                        f"{src['source_sha256'][:16]}); check out commit {src['commit']}")
     s = rec["settings"]
-    out = Path(a.out) if a.out else Path(tempfile.mkdtemp()) / rec["image"]
-    cmd = [sys.executable, "-m", "storybook3d.cli", "render", str(shot), "--out", str(out),
-           "--width", str(s["width"]), "--height", str(s["height"]), "--scale", str(s["scale"]),
-           "--samples", str(s["samples"]), "--adaptive-threshold", str(s["adaptive_threshold"]),
-           "--seed", str(s["seed"]), "--threads", str(s["threads"])]
-    if s.get("crop"):
-        cmd += ["--crop", ",".join(map(str, s["crop"]))]
-    if not s.get("denoiser"):
-        cmd.append("--no-denoise")
-    for k, v in src.get("shot_params", {}).items():
-        cmd += ["--set", f"{k}={v}"]
-    res = subprocess.run(cmd)
-    if res.returncode != 0:
-        return 2
+    out = Path(out) if out else Path(tempfile.mkdtemp()) / rec["image"]
+    code = _in_new_process(shot=str(shot), out=str(out), width=s["width"], height=s["height"], scale=s["scale"],
+                           crop=s.get("crop") or None, samples=s["samples"],
+                           adaptive_threshold=s["adaptive_threshold"], threads=s["threads"], seed=s["seed"],
+                           denoise=bool(s.get("denoiser")),
+                           sets=[f"{k}={v}" for k, v in src.get("shot_params", {}).items()],
+                           hide=rec.get("hidden", []))
+    if code != 0:
+        raise CannotRun()                                           # the render has printed why
     again = json.loads(Path(str(out.with_suffix("")) + ".json").read_text())
-    same = again["png_sha256"] == rec["png_sha256"]
-    same_build = again.get("build_sha256") == rec.get("build_sha256")
-    if not same_build:
-        print("the scene built differently (build_sha256); find the part with "
-              "`python -m storybook3d.scenehash <shot> --parts a.json` run twice and diffed", file=sys.stderr)
-    rec["verified"] = {"identical": same, "png_sha256_again": again["png_sha256"], "same_build": same_build,
+    rec["verified"] = {"identical": again["png_sha256"] == rec["png_sha256"], "png_sha256_again": again["png_sha256"],
+                       "same_build": again.get("build_sha256") == rec.get("build_sha256"),
                        "seconds": again["seconds"], "peak_rss_mb": again["peak_rss_mb"],
                        "when": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     rec_path.write_text(json.dumps(rec, indent=2) + "\n")
-    print(f"{'IDENTICAL' if same else 'DIFFERENT'}: recorded {rec['png_sha256'][:16]}, now {again['png_sha256'][:16]}"
-          f" ({again['seconds']['render']} s)")
-    return 0 if same else 1
+    return rec
 
 
-def build(a):
+def build(shot, *, width=None, height=None, samples=None, sets=()):
+    """Build the shot as render would and stop there, in seconds rather than a render's minutes, and return a report
+    (a dict) of what render would record about the build: the canvas, build_sha256, the layout (the words band, each
+    key object's box on the canvas, the layout problems and the shot's picture problems), the linked lamps, the build
+    time and the peak memory. "parts" adds what render does not record: what each datablock contributes to
+    build_sha256 ({"object:<name>": sha256, "material:<name>": ...}, from scenehash.scene_digest), so two builds
+    can be diffed part by part. The options are render's. Raises CannotRun when the shot adds no camera."""
     import bpy
 
-    b = _build(a.shot, a.width, a.height, a.samples, a.set)
-    if bpy.context.scene.camera is None:
-        print("the shot added no camera", file=sys.stderr)
-        return 2
-    words, boxes, problems = _layout(b.mod, b.W, b.H)
-    print(f"built in {b.secs:.1f} s; build sha256 {b.build_sha256}; canvas {b.W} x {b.H}; words {words}")
-    for label, box in boxes.items():
-        print(f"  {label}: {box}")
-    for p in problems:
-        print(f"layout: {p}")                                       # stdout: the layout is what build is for
-    for line in _linked(bpy.context.scene):
-        print(f"linked: {line}")
-    print(f"peak {round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)} MB (the build alone)")
-    return 1 if problems else 0
+    b = _build(shot, width, height, samples, sets)
+    scene = bpy.context.scene
+    if scene.camera is None:
+        raise CannotRun("the shot added no camera")
+    return {"canvas": [b.W, b.H], "build_sha256": b.build_sha256, "parts": b.parts,
+            "layout": _layout(b.mod, b.W, b.H), "linked": _linked(scene), "seconds": {"build": round(b.secs, 1)},
+            "peak_rss_mb": _peak_mb()}
 
 
-def repeat(a):
-    out_dir = Path(a.out_dir) if a.out_dir else Path(tempfile.mkdtemp(prefix="storybook3d-repeat-"))
+def repeat(shot, *, runs=5, scale=0.25, samples=8, threads=8, seed=0, sets=(), out_dir=None):
+    """Render the shot `runs` times, each in a new process, small, fast and without the denoiser, and return
+    {"runs", "out_dir", "results"}: results holds each different outcome as {"png_sha256", "build_sha256", "runs"},
+    in the order first seen, so a single entry means every run agreed.
+
+    A scene can render two different pictures from one build in different processes while every render inside one
+    process agrees (light linking did this on one page), and a single verify can pass by luck. The runs are kept in
+    out_dir (default a new temporary folder) as run<N>.png and run<N>.json, replacing any already there. Raises
+    ValueError for fewer than 2 runs and CannotRun when a run fails."""
+    if runs < 2:
+        raise ValueError("repeat needs at least 2 runs")
+    out_dir = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="storybook3d-repeat-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     seen = {}                                                       # (png, build) -> the runs that gave it
-    for i in range(1, a.runs + 1):
+    for i in range(1, runs + 1):
         out = out_dir / f"run{i}.png"
         record = Path(str(out.with_suffix("")) + ".json")
         for old in (out, record):                                   # a reused folder must not answer for this run
             old.unlink(missing_ok=True)
-        cmd = [sys.executable, "-m", "storybook3d.cli", "render", a.shot, "--out", str(out), "--scale", str(a.scale),
-               "--samples", str(a.samples), "--threads", str(a.threads), "--seed", str(a.seed), "--no-denoise"]
-        for kv in a.set:
-            cmd += ["--set", kv]
-        code = subprocess.run(cmd, stdout=subprocess.DEVNULL).returncode
+        code = _in_new_process(stdout=subprocess.DEVNULL, shot=str(shot), out=str(out), scale=scale,
+                               samples=samples, threads=threads, seed=seed, denoise=False, sets=list(sets))
         if code != 0:
-            print(f"run {i} failed: storybook3d render exited {code}; its output is above (runs in {out_dir})",
-                  file=sys.stderr)
-            return 2
+            raise CannotRun(f"run {i} failed: storybook3d render exited {code}; its output is above (runs in "
+                            f"{out_dir})")
         try:
             rec = json.loads(record.read_text())
             seen.setdefault((rec["png_sha256"], rec["build_sha256"]), []).append(i)
         except (OSError, ValueError, KeyError) as e:
-            print(f"run {i} failed: its record {record} is missing or incomplete ({e!r})", file=sys.stderr)
-            return 2
-    if len(seen) == 1:
-        (png, build), = seen
-        print(f"IDENTICAL: {a.runs} of {a.runs} runs gave {png[:16]} (build {build[:16]}); runs in {out_dir}")
+            raise CannotRun(f"run {i} failed: its record {record} is missing or incomplete ({e!r})") from e
+    return {"runs": runs, "out_dir": str(out_dir),
+            "results": [{"png_sha256": png, "build_sha256": b, "runs": r} for (png, b), r in seen.items()]}
+
+
+def _build_command(a):
+    report = build(a.shot, width=a.width, height=a.height, samples=a.samples, sets=a.set)
+    lay = report["layout"]
+    W, H = report["canvas"]
+    print(f"built in {report['seconds']['build']:.1f} s; build sha256 {report['build_sha256']}; canvas {W} x {H}; "
+          f"words {lay['words']}")
+    for label, box in lay["boxes"].items():
+        print(f"  {label}: {box}")
+    for p in lay["problems"]:
+        print(f"layout: {p}")                                       # stdout: the layout is what build is for
+    for p in lay["picture_problems"]:
+        print(f"picture: {p}")
+    for line in report["linked"]:
+        print(f"linked: {line}")
+    print(f"peak {report['peak_rss_mb']} MB (the build alone)")
+    return 1 if lay["problems"] or lay["picture_problems"] else 0
+
+
+def _verify_command(a):
+    rec = verify(a.record, a.out)
+    v = rec["verified"]
+    if not v["same_build"]:
+        print("the scene built differently (build_sha256); find the part with "
+              "`python -m storybook3d.scenehash <shot> --parts a.json` run twice and diffed", file=sys.stderr)
+    print(f"{'IDENTICAL' if v['identical'] else 'DIFFERENT'}: recorded {rec['png_sha256'][:16]}, now "
+          f"{v['png_sha256_again'][:16]} ({v['seconds']['render']} s)")
+    return 0 if v["identical"] else 1
+
+
+def _repeat_command(a):
+    report = repeat(a.shot, runs=a.runs, scale=a.scale, samples=a.samples, threads=a.threads, seed=a.seed,
+                    sets=a.set, out_dir=a.out_dir)
+    results, out_dir = report["results"], report["out_dir"]
+    if len(results) == 1:
+        (one,) = results
+        print(f"IDENTICAL: {a.runs} of {a.runs} runs gave {one['png_sha256'][:16]} (build "
+              f"{one['build_sha256'][:16]}); runs in {out_dir}")
         return 0
-    print(f"DIFFERENT: {len(seen)} different results from {a.runs} runs; runs in {out_dir}")
-    for (png, build), runs in seen.items():
-        print(f"  image {png[:16]}, build {build[:16]}: runs {', '.join(map(str, runs))}")
+    print(f"DIFFERENT: {len(results)} different results from {a.runs} runs; runs in {out_dir}")
+    for r in results:
+        print(f"  image {r['png_sha256'][:16]}, build {r['build_sha256'][:16]}: runs {', '.join(map(str, r['runs']))}")
     return 1
 
 
@@ -424,7 +544,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "repeat" and a.runs < 2:
         ap.error("repeat needs --runs of at least 2")
-    return {"render": render, "build": build, "verify": verify, "repeat": repeat}[a.cmd](a)
+    if a.cmd == "render":
+        return _render_command(shot=a.shot, out=a.out, width=a.width, height=a.height, scale=a.scale, crop=a.crop,
+                               samples=a.samples, adaptive_threshold=a.adaptive_threshold, threads=a.threads,
+                               seed=a.seed, denoise=not a.no_denoise, sets=a.set)
+    try:
+        return {"build": _build_command, "verify": _verify_command, "repeat": _repeat_command}[a.cmd](a)
+    except CannotRun as e:
+        if str(e):
+            print(e, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
