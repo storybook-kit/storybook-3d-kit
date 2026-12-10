@@ -15,7 +15,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
 | `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands |
-| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`) |
+| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`), and `eyes.py`, the painted catchlights both use |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
 | `src/storybook3d/light.py` | lighting presets by time of day and place |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |

@@ -1,0 +1,66 @@
+"""Painted catchlights: where glints() puts them on a built bee's corneas, and how directions() places them."""
+import math
+import unittest
+
+import numpy as np
+
+from storybook3d.cast import bee, eyes
+
+
+def angle(a, b):
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    return math.degrees(math.acos(np.clip(a @ b / np.linalg.norm(a) / np.linalg.norm(b), -1.0, 1.0)))
+
+
+class Directions(unittest.TestCase):
+    def test_big_glint_halfway_between_camera_and_light(self):
+        big, small = eyes.directions((0, 0, 0), camera=(0, -10, 0), light=(0, -1, 1))       # light 45 deg above
+        self.assertAlmostEqual(angle(big, (0, -1, 0)), 22.5, places=6)
+        self.assertAlmostEqual(angle(big, (0, -1, 1)), 22.5, places=6)
+        self.assertGreater(big[2], 0.0)                                                     # high, toward the light
+        self.assertLess(small[2], 0.0)                                                      # the other side
+        self.assertAlmostEqual(angle(small, (0, -1, 0)), 0.8 * 22.5, places=6)
+
+    def test_light_behind_the_face_is_drawn_in(self):
+        big, _ = eyes.directions((0, 0, 0), camera=(0, -10, 0), light=(0.1, 1, 0.3), most=45.0)
+        self.assertAlmostEqual(angle(big, (0, -1, 0)), 45.0, places=6)
+
+    def test_light_from_the_camera_puts_the_glint_in_the_middle(self):
+        big, small = eyes.directions((0, 0, 0), camera=(0, -10, 0), light=(0, -1, 0))
+        self.assertAlmostEqual(angle(big, (0, -1, 0)), 0.0, places=6)
+        self.assertTrue(np.all(np.isfinite(small)))
+
+
+class Glints(unittest.TestCase):
+    def test_two_glints_per_cornea_where_the_surface_faces_them(self):
+        import bpy
+        coll = bpy.data.collections.new("glint-test")
+        bpy.context.scene.collection.children.link(coll)
+        camera, light = np.array([2.0, -14.0, 4.0]), np.array([0.3, -0.5, 1.0])
+        try:
+            root = bee.make_bee(coll, "worker", "stand", lod=1, location=(0.4, 0.2, 0.0), heading=(0.3, -1.0, 0.0),
+                                scale=1.2, name="GlintTest")
+            corneas = bee.eye_objects(root)
+            made = eyes.glints(corneas, camera, light, size=0.17)
+            bpy.context.view_layer.update()                               # the new glints' world matrices
+            self.assertEqual([o.name for o in made], [f"{c.name}{s}" for c in corneas for s in (".glint", ".glint.small")])
+            for c in corneas:
+                centre = np.array(c.matrix_world)[:3, 3]
+                big, small = eyes.directions(centre, camera, light)
+                for ob, want in ((bpy.data.objects[f"{c.name}.glint"], big),
+                                 (bpy.data.objects[f"{c.name}.glint.small"], small)):
+                    self.assertIs(ob.parent, c)
+                    self.assertFalse(ob.visible_shadow)
+                    self.assertEqual(ob.active_material.cycles.emission_sampling, "NONE")
+                    at = np.array(ob.matrix_world)[:3, 3] - centre
+                    self.assertLess(angle(at, want), 8.0)                 # on the cornea's mesh, so within a facet
+            sizes = [max(o.dimensions) for o in made]
+            self.assertAlmostEqual(sizes[1] / sizes[0], 0.42, places=2)
+        finally:
+            for ob in list(coll.all_objects):
+                bpy.data.objects.remove(ob)
+            bpy.data.collections.remove(coll)
+
+
+if __name__ == "__main__":
+    unittest.main()
