@@ -48,8 +48,14 @@ What is not as the kit builds it, or not as a camera would see it:
   the leaf      is built here (_leaf): the kit's leaves are made to be seen from a flower's distance.
 No lamp is linked to objects: the small lamps the two bees carry are so close to them that they reach little else.
 
+build() sets the level camera and the light and finds where Clover stands, then runs the stages in order: _leaf_stage
+(the leaf under her), _clover (her head and shoulders, and the focus on her eyes), _marigold, _garden (the lawn, the
+bed and the hedge; left out, a plain ground) and _flowers (the three pairs and their windows). --set <stage>=0 leaves
+a stage out (STAGES); with _clover left out the focus is on her plane (build sets the depth of field once, after the
+stages).
+
 Every number below can be overridden for a test with --set name=value; pixel positions are on the 3200 x 1600 canvas.
-Test aids: only=bees, flowers or garden; report=1 (peak memory by stage).
+Test aid: report=1 (peak memory after each stage).
 """
 import dataclasses
 import math
@@ -68,7 +74,8 @@ SAMPLES = 64
 ADAPTIVE_THRESHOLD = 0.01
 WORDS = "top"
 SPREAD = True
-UP = np.array([0.0, 0.0, 1.0])
+UP, FWD, RIGHT = np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
+STAGES = ("leaf", "clover", "marigold", "garden", "flowers")
 _key = {}
 STATS = {}     # what the last build placed (pixels, sizes, distances): for layout checks without a render
 
@@ -326,17 +333,154 @@ def _pair(coll, view, spec, d, g):
     return seen, twin, frame_ob
 
 
+# ------------------------------------------------------------------------------------------------- the stages
+
+
+@dataclasses.dataclass
+class _Page:
+    """What build() sets up and the stages share: the collection, the level camera, the sun's direction, Clover's
+    depth, the point on the leaf under her thorax and the leaf's normal there, the far garden's blur in pixels, and
+    the focus (--set focus, or 0 until _clover puts it on her eyes)."""
+    coll: object
+    view: frame.Level
+    sun: np.ndarray
+    d_c: float
+    stand: np.ndarray
+    normal: np.ndarray
+    blur: float
+    focus: float
+
+
+def _leaf_stage(g, s):
+    """The leaf Clover stands on: its tip in front of her, turned toward the flowers, its face tipped to the
+    camera."""
+    turn = math.radians(g("leaf_turn", 14.0))
+    along = np.array([math.cos(turn), math.sin(turn), 0.0])
+    along = unit(along - s.normal * (along @ s.normal))
+    across = np.cross(s.normal, along)
+    leaf_len, leaf_tip = g("leaf_length", 26.0), g("leaf_tip", 9.0)
+    F = kit.frame(s.stand - along * (leaf_len - g("to_tip", 3.3)) - across * g("off_rib", -0.35),
+                  np.stack([along, across, s.normal], 1))
+    _leaf_object(s.coll, "leaf", F, np.random.default_rng([505, 1]), leaf_len, g("leaf_half", 4.6), leaf_tip,
+                 g("leaf_hairs", 5.0))
+
+
+def _clover(g, s):
+    """Clover: head and shoulders, three-quarters to the camera, looking out at the flowers. Puts the focus on her
+    eyes unless --set focus gave one."""
+    view, coll, sun, eye, d_c = s.view, s.coll, s.sun, s.view.eye, s.d_c
+    pose = bee.pose("stand", yaw=g("yaw", 58.0), pitch=g("pitch", 9.0), head_turn=g("head_turn", -18.0),
+                    head_nod=g("head_nod", -6.0), head_tilt=g("head_tilt", 5.0), antenna_perk=g("antenna_perk", 11.0),
+                    wing_raise=g("wing_raise", 16.0), wing_sweep=g("wing_sweep", 62.0),
+                    wing_twist=g("wing_twist", 14.0), abdomen_curl=g("abdomen_curl", -6.0))
+    # wonder: the mouth open in a round "oh", the eyes at their largest, and the lids (her brows) lifted until they
+    # only just show at the top of them
+    face = bee.expression("wonder", eye_open=g("eye_open", 0.955), eye_size=g("eye_size", 1.12), smile=g("smile", 0.42),
+                          mouth_open=g("mouth_open", 1.3), mouth_width=g("mouth_width", 0.88),
+                          brow_tilt=g("brow_tilt", 5.0), blush=g("blush", 1.3))
+    # the tip of her left antenna is held up and out to the right of her head, against the sky, its loop flat to the
+    # camera
+    curl_at = view.point(g("curl_x", 1235.0), g("curl_y", 700.0), d_c - g("curl_near", 0.9))
+    pose.update(antenna_target={"L": tuple(curl_at)}, curl_face=tuple(eye))
+    clover = bee.make_bee(coll, "clover", pose, face, seed=7, lod=0, location=tuple(s.stand), normal=tuple(s.normal),
+                          name="Clover", fuzz_density=g("fuzz_density", 7000.0),
+                          design={"curl_radius": g("curl_radius", 0.30), "antenna_width": g("antenna_width", 1.2),
+                                  "vein_width": 0.7, "vein_color": "#7a4a20", "vein_alpha": 0.4, "rim_alpha": 0.55})
+    loop = bee.antenna_loop(clover)
+    corneas = bee.eye_objects(clover)
+    eyes.glints(corneas, camera=eye, light=sun, size=g("glint_size", 0.19))
+    small = _small_eyes(clover, coll, view, sun, g("ocellus", 0.074), g("ocelli_spread", 1.45), g("ocellus_glint", 3.0))
+    face_at = np.mean([_world(o) for o in corneas], 0)
+    side = -1.0 if sun[0] > 0 else 1.0                                  # the side of the picture the sun is not on
+    light.lamp("clover.rim", face_at + np.array([side * 7.0, 9.0, 6.0]), face_at, (1.0, 0.93, 0.80), size=4.0,
+               sun=g("clover_rim", 2.0), spread=g("rim_spread", 80.0))
+    light.lamp("clover.fill", face_at + np.array([side * 3.0, -8.0, -5.0]), face_at, (0.96, 1.0, 0.90), size=9.0,
+               sun=g("clover_fill", 0.7), spread=g("fill_spread", 100.0), glossy=False, specular=0.0)
+    s.focus = s.focus or float(face_at[1] - eye[1]) + g("focus_bias", -0.15)
+    _key.update({"Clover's face": corneas, "Clover's three small eyes": small, "the curl": _proxy("key.curl", loop)})
+    STATS["clover"] = dict(depth=round(d_c, 2), face=view.pixel(face_at)[0].round().tolist(),
+                           curl=view.pixel(loop)[0].mean(0).round().tolist(),
+                           curl_px=np.ptp(view.pixel(loop)[0], axis=0).round().tolist(),
+                           small_eyes=[view.pixel(_world(o))[0].round().tolist() for o in small])
+
+
+def _marigold(g, s):
+    """Auntie Marigold: hovering just behind Clover's shoulder, one antenna pointing at the flowers. She is farther
+    off than Clover (a smaller figure), and is built on her own line of sight nearer and smaller in proportion, as
+    the flowers are, so that her frayed wing edges read; she overlaps nothing of Clover, so nothing shows it."""
+    view, sun = s.view, s.sun
+    d_m = view.depth_at_blur(s.focus or s.d_c, s.blur, g("marigold_blur", 2.2))
+    at, s_m = view.stand_in(g("marigold_x", 410.0), g("marigold_y", 757.0), g("marigold_ppu", 86.0), d_m)
+    m_pose = dict(yaw=g("m_yaw", 50.0), pitch=g("m_pitch", 13.0), roll=g("m_roll", -4.0),
+                  head_turn=g("m_head_turn", -22.0), head_nod=g("m_head_nod", 2.0), head_tilt=g("m_head_tilt", 5.0),
+                  wing_raise=g("m_wing_raise", 46.0), wing_sweep=g("m_wing_sweep", 24.0),
+                  wing_twist=g("m_wing_twist", -40.0),
+                  wings={"fore.L": (36.0, -6.0, 34.0), "hind.L": (20.0, -22.0, 26.0)},
+                  leg_tuck=g("m_leg_tuck", 0.8), abdomen_curl=8.0)
+    m_face_is = bee.expression("warm_smile", eye_open=0.9)
+    m_design = {"antenna_width": g("m_antenna_width", 1.3), "vein_width": 0.8, "vein_color": "#6a4220",
+                "vein_alpha": 0.55, "rim_alpha": 0.8}
+    # the antenna on her far side is held out level toward the flowers; the other stays up
+    where = bee.placed("marigold", m_pose, m_face_is, seed=12, location=tuple(at), scale=s_m, design=m_design)
+    head_m = bee.body_point(where._asdict(), "head")
+    point_at = head_m + (RIGHT * g("point_right", 1.75) + UP * g("point_up", 0.80) + FWD * g("point_back", -0.35)) * s_m
+    m_pose.update(antenna_target={g("point_with", "L"): tuple(point_at)})
+    marigold = bee.make_bee(s.coll, "marigold", m_pose, m_face_is, seed=12, lod=0, location=tuple(at), scale=s_m,
+                            name="Marigold", fuzz_density=g("m_fuzz_density", 3400.0),
+                            fuzz_width=g("m_fuzz_width", 1.4), design=m_design)
+    m_corneas = bee.eye_objects(marigold)
+    eyes.glints(m_corneas, camera=view.eye, light=sun, size=g("glint_size", 0.19))
+    m_face = np.mean([_world(o) for o in m_corneas], 0)
+    side = -1.0 if sun[0] > 0 else 1.0
+    light.lamp("marigold.rim", m_face + np.array([side * 6.0, 8.0, 7.0]) * s_m, m_face, (1.0, 0.93, 0.80),
+               size=4.0 * s_m, sun=g("marigold_rim", 1.6), spread=g("rim_spread", 80.0))
+    wings = [bpy.data.objects[f"Marigold.wing.{k}.{sd}"] for k in ("fore", "hind") for sd in ("L", "R")]
+    _key.update({"Marigold's face": m_corneas, "Marigold's frayed wings": wings,
+                 "Marigold's antennae": bpy.data.objects["Marigold.antennae"]})
+    STATS["auntie"] = dict(true_depth=round(view.depth(g("marigold_ppu", 86.0)), 2), built_at=round(d_m, 2),
+                           scale=round(s_m, 3), face=view.pixel(m_face)[0].round().tolist())
+
+
+def _garden(g, s):
+    """The garden behind: the lawn back to the lavender bed (behind the left page) and the hedge; the sky above
+    them."""
+    view, (W, H) = s.view, SIZE
+    far = g("far_edge", 20000.0)
+    bed_at = view.on_ground(g("bed_x", 640.0), g("bed_depth", 3600.0))
+    layout = dataclasses.replace(
+        garden.Layout(), extent=(-9000.0, -1500.0, 9000.0, far),
+        clover_patch=(0.0, -9000.0, 800.0),                         # behind the camera: the lawn here is mostly grass
+        bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1250.0), g("bed_width", 520.0), g("bed_turn", 4.0)),
+        tree=(-8000.0, far - 600.0), tree_faces=(0.0, 0.0), birdbath=(8000.0, far - 800.0),
+        house=(15000.0, far + 9000.0))
+    gview = garden.View(view.eye, view.eye + FWD * 100.0, lens=view.lens, aspect=W / H, shift_y=view.shift_y)
+    garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=gview, layout=layout,
+                       clear=[(0.0, 600.0, g("clear", 1500.0))], density=g("density", 1.0), near=0.0,
+                       include=["ground", "lawn", "clover", "bed", "flowers", "hedge"])
+
+
+def _flowers(g, s):
+    """The flowers, each beside its secret picture, a little beyond the plane the lens is sharp on."""
+    d_f = s.view.depth_at_blur(s.focus or s.d_c, s.blur, g("flower_blur", 2.0))
+    for i, spec in enumerate(PAIRS):
+        spec = {**spec, **{k: g(f"{spec['kind']}_{k}", spec[k]) for k in ("ppu", "height", "front", "back")}}
+        d_i = d_f * (1.0 + 0.012 * (len(PAIRS) - 1 - i))                    # the higher on the page, the farther
+        seen, twin, frame_ob = _pair(s.coll, s.view, spec, d_i, g)
+        kind = spec["kind"]
+        _key.update({f"the {kind}": bpy.data.objects[f"seen.{kind}.flower"], f"the {kind}'s secret picture": frame_ob})
+        STATS[kind] = dict(true_depth=round(s.view.depth(spec["ppu"]), 1), built_at=round(d_i, 2))
+
+
 # ------------------------------------------------------------------------------------------------- the picture
 
 
 def build(params):
+    _key.clear()
+    STATS.clear()
     g = params.get
-    coll = bpy.context.scene.collection
+    on = {stage: bool(int(g(stage, 1))) for stage in STAGES}
     W, H = SIZE
-    only = str(g("only", ""))                                                       # test aid: bees, flowers, garden
     view = frame.Level((0.0, 0.0, g("cam_z", 110.0)), SIZE, fov=g("fov", 48.0), horizon=g("horizon", 900.0))
-    eye = view.eye
-    fwd, rt = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
 
     # ---- light: a sunny mid-morning, the sun over the camera's right shoulder (on the faces, on the flowers)
     band_top = math.degrees(math.atan((view.horizon - 0.30 * H) / math.hypot(view.k, W / 2)))   # the band's lowest elevation
@@ -344,136 +488,29 @@ def build(params):
                         cloud_band=(g("cloud_lo", 1.0), g("cloud_hi", band_top - 2.0)), cloud_seed=g("cloud_seed", 2),
                         clouds=g("clouds", 0.25), ground=g("ground", "#6f7a4c"), exposure=g("exposure", None),
                         haze_density=g("haze", 2.2e-5))
-    sun = rig.to_sun
     kit.cycles_quality(diffuse=3, glossy=4, transmission=8, transparent=24, clamp_indirect=5.0)
     bpy.context.scene.cycles.debug_use_compact_bvh = True                           # about 100 MB less at full size
     cam = view.camera(clip=(0.5, 200000.0))
 
-    # ---- the leaf Clover stands on: its tip in front of her, turned to the flowers, its face tipped to the camera
-    ppu = g("clover_ppu", 204.0)
-    d_c = view.depth(ppu)
+    # ---- where Clover stands: on the leaf, her size set in pixels per unit, the leaf's face tipped to the camera
+    d_c = view.depth(g("clover_ppu", 204.0))
     stand = view.point(g("clover_x", 800.0), g("clover_y", 1432.0), d_c)           # the leaf under her thorax
     tilt, lean = math.radians(g("leaf_tilt", 18.0)), math.radians(g("leaf_lean", -3.0))
     normal = unit(np.array([math.sin(lean), -math.sin(tilt), math.cos(tilt)]))
-    turn = math.radians(g("leaf_turn", 14.0))
-    along = np.array([math.cos(turn), math.sin(turn), 0.0])
-    along = unit(along - normal * (along @ normal))
-    across = np.cross(normal, along)
-    leaf_len, leaf_tip = g("leaf_length", 26.0), g("leaf_tip", 9.0)
-    F = kit.frame(stand - along * (leaf_len - g("to_tip", 3.3)) - across * g("off_rib", -0.35),
-                  np.stack([along, across, normal], 1))
-    focus = g("focus", 0.0)
-    if only in ("", "bees"):
-        _leaf_object(coll, "leaf", F, np.random.default_rng([505, 1]), leaf_len, g("leaf_half", 4.6), leaf_tip,
-                     g("leaf_hairs", 5.0))
-    _mem(g, "the leaf")
-
-    # ---- Clover: head and shoulders, three-quarters to the camera, looking out at the flowers
-    if only in ("", "bees"):
-        pose = bee.pose("stand", yaw=g("yaw", 58.0), pitch=g("pitch", 9.0), head_turn=g("head_turn", -18.0),
-                        head_nod=g("head_nod", -6.0), head_tilt=g("head_tilt", 5.0), antenna_perk=g("antenna_perk", 11.0),
-                        wing_raise=g("wing_raise", 16.0), wing_sweep=g("wing_sweep", 62.0), wing_twist=g("wing_twist", 14.0), abdomen_curl=g("abdomen_curl", -6.0))
-        # wonder: the mouth open in a round "oh", the eyes at their largest, and the lids (her brows) lifted until
-        # they only just show at the top of them
-        face = bee.expression("wonder", eye_open=g("eye_open", 0.955), eye_size=g("eye_size", 1.12), smile=g("smile", 0.42),
-                              mouth_open=g("mouth_open", 1.3), mouth_width=g("mouth_width", 0.88),
-                              brow_tilt=g("brow_tilt", 5.0), blush=g("blush", 1.3))
-        # the tip of her left antenna is held up and out to the right of her head, against the sky, its loop flat to
-        # the camera
-        curl_at = view.point(g("curl_x", 1235.0), g("curl_y", 700.0), d_c - g("curl_near", 0.9))
-        pose.update(antenna_target={"L": tuple(curl_at)}, curl_face=tuple(eye))
-        clover = bee.make_bee(coll, "clover", pose, face, seed=7, lod=0, location=tuple(stand), normal=tuple(normal),
-                              name="Clover", fuzz_density=g("fuzz_density", 7000.0),
-                              design={"curl_radius": g("curl_radius", 0.30), "antenna_width": g("antenna_width", 1.2),
-                                      "vein_width": 0.7, "vein_color": "#7a4a20", "vein_alpha": 0.4, "rim_alpha": 0.55})
-        loop = bee.antenna_loop(clover)
-        corneas = bee.eye_objects(clover)
-        eyes.glints(corneas, camera=eye, light=sun, size=g("glint_size", 0.19))
-        small = _small_eyes(clover, coll, view, sun, g("ocellus", 0.074), g("ocelli_spread", 1.45), g("ocellus_glint", 3.0))
-        face_at = np.mean([_world(o) for o in corneas], 0)
-        side = -1.0 if sun[0] > 0 else 1.0                                          # the side of the picture the sun is not on
-        light.lamp("clover.rim", face_at + np.array([side * 7.0, 9.0, 6.0]), face_at, (1.0, 0.93, 0.80), size=4.0,
-                   sun=g("clover_rim", 2.0), spread=g("rim_spread", 80.0))
-        light.lamp("clover.fill", face_at + np.array([side * 3.0, -8.0, -5.0]), face_at, (0.96, 1.0, 0.90), size=9.0,
-                   sun=g("clover_fill", 0.7), spread=g("fill_spread", 100.0), glossy=False, specular=0.0)
-        focus = focus or float(face_at[1] - eye[1]) + g("focus_bias", -0.15)
-        _key.update({"Clover's face": corneas, "Clover's three small eyes": small, "the curl": _proxy("key.curl", loop)})
-        STATS["clover"] = dict(depth=round(d_c, 2), face=view.pixel(face_at)[0].round().tolist(),
-                               curl=view.pixel(loop)[0].mean(0).round().tolist(),
-                               curl_px=np.ptp(view.pixel(loop)[0], axis=0).round().tolist(),
-                               small_eyes=[view.pixel(_world(o))[0].round().tolist() for o in small])
-    _mem(g, "Clover")
-
-    # ---- Auntie Marigold: hovering just behind Clover's shoulder, one antenna pointing at the flowers. She is farther
-    # off than Clover (a smaller figure), and is built on her own line of sight nearer and smaller in proportion, as
-    # the flowers are, so that her frayed wing edges read; she overlaps nothing of Clover, so nothing shows it
-    blur = g("blur", 24.0)                                                          # pixels of softness for what is far
-    if only in ("", "bees"):
-        focus_m = focus or d_c
-        d_m = view.depth_at_blur(focus_m, blur, g("marigold_blur", 2.2))
-        at, s_m = view.stand_in(g("marigold_x", 410.0), g("marigold_y", 757.0), g("marigold_ppu", 86.0), d_m)
-        m_pose = dict(yaw=g("m_yaw", 50.0), pitch=g("m_pitch", 13.0), roll=g("m_roll", -4.0),
-                      head_turn=g("m_head_turn", -22.0), head_nod=g("m_head_nod", 2.0), head_tilt=g("m_head_tilt", 5.0),
-                      wing_raise=g("m_wing_raise", 46.0), wing_sweep=g("m_wing_sweep", 24.0), wing_twist=g("m_wing_twist", -40.0),
-                      wings={"fore.L": (36.0, -6.0, 34.0), "hind.L": (20.0, -22.0, 26.0)},
-                      leg_tuck=g("m_leg_tuck", 0.8), abdomen_curl=8.0)
-        m_face_is = bee.expression("warm_smile", eye_open=0.9)
-        m_design = {"antenna_width": g("m_antenna_width", 1.3), "vein_width": 0.8, "vein_color": "#6a4220",
-                    "vein_alpha": 0.55, "rim_alpha": 0.8}
-        # the antenna on her far side is held out level toward the flowers; the other stays up
-        where = bee.placed("marigold", m_pose, m_face_is, seed=12, location=tuple(at), scale=s_m, design=m_design)
-        head_m = bee.body_point(where._asdict(), "head")
-        point_at = head_m + (rt * g("point_right", 1.75) + UP * g("point_up", 0.80) + fwd * g("point_back", -0.35)) * s_m
-        m_pose.update(antenna_target={g("point_with", "L"): tuple(point_at)})
-        marigold = bee.make_bee(coll, "marigold", m_pose, m_face_is, seed=12, lod=0, location=tuple(at), scale=s_m,
-                                name="Marigold", fuzz_density=g("m_fuzz_density", 3400.0),
-                                fuzz_width=g("m_fuzz_width", 1.4), design=m_design)
-        m_corneas = bee.eye_objects(marigold)
-        eyes.glints(m_corneas, camera=eye, light=sun, size=g("glint_size", 0.19))
-        m_face = np.mean([_world(o) for o in m_corneas], 0)
-        side = -1.0 if sun[0] > 0 else 1.0
-        light.lamp("marigold.rim", m_face + np.array([side * 6.0, 8.0, 7.0]) * s_m, m_face, (1.0, 0.93, 0.80), size=4.0 * s_m,
-                   sun=g("marigold_rim", 1.6), spread=g("rim_spread", 80.0))
-        wings = [bpy.data.objects[f"Marigold.wing.{k}.{sd}"] for k in ("fore", "hind") for sd in ("L", "R")]
-        _key.update({"Marigold's face": m_corneas, "Marigold's frayed wings": wings,
-                     "Marigold's antennae": bpy.data.objects["Marigold.antennae"]})
-        STATS["auntie"] = dict(true_depth=round(view.depth(g("marigold_ppu", 86.0)), 2), built_at=round(d_m, 2),
-                               scale=round(s_m, 3), face=view.pixel(m_face)[0].round().tolist())
-    _mem(g, "Marigold")
-
-    # ---- the garden behind: lawn back to the lavender bed (behind the left page) and the hedge; sky above them
-    focus = focus or d_c
-    if only in ("", "garden"):
-        far = g("far_edge", 20000.0)
-        bed_at = view.on_ground(g("bed_x", 640.0), g("bed_depth", 3600.0))
-        layout = dataclasses.replace(
-            garden.Layout(), extent=(-9000.0, -1500.0, 9000.0, far),
-            clover_patch=(0.0, -9000.0, 800.0),                              # behind the camera: the lawn here is mostly grass
-            bed=(float(bed_at[0]), float(bed_at[1]), g("bed_half", 1250.0), g("bed_width", 520.0), g("bed_turn", 4.0)),
-            tree=(-8000.0, far - 600.0), tree_faces=(0.0, 0.0), birdbath=(8000.0, far - 800.0), house=(15000.0, far + 9000.0))
-        gview = garden.View(eye, eye + fwd * 100.0, lens=view.lens, aspect=W / H, shift_y=view.shift_y)
-        garden.make_garden(season=g("season", "late_spring"), seed=g("seed", 1), view=gview, layout=layout,
-                           clear=[(0.0, 600.0, g("clear", 1500.0))], density=g("density", 1.0), near=0.0,
-                           include=["ground", "lawn", "clover", "bed", "flowers", "hedge"])
-    else:
+    s = _Page(bpy.context.scene.collection, view, rig.to_sun, d_c, stand, normal, g("blur", 24.0), g("focus", 0.0))
+    for stage, make in (("leaf", _leaf_stage), ("clover", _clover), ("marigold", _marigold), ("garden", _garden),
+                        ("flowers", _flowers)):
+        if on[stage]:
+            make(g, s)
+        _mem(g, stage)
+    if not on["garden"]:                                                            # a plain ground in its place
         kit.grid(2, 2, lambda u, v: np.stack([(u - 0.5) * 6e4, (v - 0.5) * 6e4, np.zeros_like(u)], -1)).to_object(
             "ground", material=kit.mat_soft("ground", "#5c7a3a", rough=0.95, spec=0.05))
-    _mem(g, "the garden")
 
-    # ---- the flowers, each beside its secret picture, a little beyond the plane the lens is sharp on
-    if only in ("", "flowers"):
-        d_f = view.depth_at_blur(focus, blur, g("flower_blur", 2.0))
-        for i, spec in enumerate(PAIRS):
-            spec = {**spec, **{k: g(f"{spec['kind']}_{k}", spec[k]) for k in ("ppu", "height", "front", "back")}}
-            d_i = d_f * (1.0 + 0.012 * (len(PAIRS) - 1 - i))                        # the higher on the page, the farther
-            seen, twin, frame_ob = _pair(coll, view, spec, d_i, g)
-            kind = spec["kind"]
-            _key.update({f"the {kind}": bpy.data.objects[f"seen.{kind}.flower"], f"the {kind}'s secret picture": frame_ob})
-            STATS[kind] = dict(true_depth=round(view.depth(spec["ppu"]), 1), built_at=round(d_i, 2))
-    _mem(g, "the flowers")
-
-    # ---- the lens: sharp on Clover's eyes, open just far enough that the far garden is `blur` pixels soft
-    kit.depth_of_field(cam, focus, view.lens_radius(focus, blur))
+    # ---- the lens: sharp on Clover's eyes (or, without her, on her plane), open just far enough that the far garden
+    # is `blur` pixels soft
+    focus = s.focus or d_c
+    kit.depth_of_field(cam, focus, view.lens_radius(focus, s.blur))
     STATS["focus"] = round(focus, 2)
     print("stage:", STATS, flush=True)
     _mem(g, "the build")
