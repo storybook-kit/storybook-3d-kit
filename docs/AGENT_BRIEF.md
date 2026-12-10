@@ -12,7 +12,11 @@ Run every command from the repository's root. The kit is the Python package
   `hair_object`, `scatter` (geometry-nodes instancing), the `Nodes` shader helper and materials, lights (`area_light`
   and `sun_light`, which can link, and `spot_light`, which links nothing; a page links none, and aims its lamps
   with `light.lamp` and `light.spot`), `camera`, `depth_of_field`, `studio_world`, `sky_world`, `look`,
-  `cycles_quality`. Reuse it.
+  `cycles_quality`, and helpers for built things (`mesh_points`, `with_children`, `swell`). Reuse it.
+- `src/storybook3d/light.py`: the sky and light by time of day, the lamps a page aims (`lamp`, `spot`), and
+  `shade_lift`. `src/storybook3d/shading.py`: built materials changed in place (`darken`, `scale_subsurface`,
+  `rescale_materials`, `lift`, `shade_by`) and painted shadow (`Occluder`, `Silhouette`, `shadow_share`,
+  `paint_dark`, `shade_under`).
 - `src/storybook3d/cli.py` docstring: what a shot module defines (`build(params)`, `SIZE`, `SAMPLES`, `WORDS`,
   `SPREAD`, `key_objects()`).
 - Worked example: `examples/clover_portrait.py` with `src/storybook3d/cast/bee.py` (Clover, from the comparison).

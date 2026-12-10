@@ -29,6 +29,8 @@ Neither lamp is linked to objects. Linked lamps gave two different pictures from
 and tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
 stands, how wide it opens and how far it is (its light falls off with the square of the distance). lift(objects,
 toward), a shadowless sun linked to the objects it lifts, is the older way to lift a trunk; pages use shade_lift.
+
+Changing built materials and painted shadow are in storybook3d.shading.
 """
 import math
 from types import SimpleNamespace
@@ -37,6 +39,7 @@ import bpy
 import numpy as np
 
 from . import core as kit
+from . import shading
 from .core import Nodes, lin
 
 PRESETS = {
@@ -197,59 +200,20 @@ def _materials(targets):
     return out
 
 
-def _feed(tree, source, socket):
-    """Link `source` (an input socket) into `socket`: what is linked into it, or its own value."""
-    if source.is_linked:
-        tree.links.new(source.links[0].from_socket, socket)
-    else:
-        v = source.default_value
-        socket.default_value = tuple(v)[:len(socket.default_value)] if hasattr(v, "__len__") else v
-
-
 def shade_lift(targets, amount):
-    """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): every
-    Principled BSDF in the targets' materials emits its own base colour (what is linked into its base colour, when
-    something is) at `amount` times that colour, as a broad bounce of light would show it. amount, above 0: the
-    emission strength, a share of the base colour; at 1.0 the thing shows its own colour as fully as a sun lamp of
-    strength pi shining square on it would (0.3 is about a sun of 0.94). Paint, not a lamp: each
-    material is set not to be sampled as a light (emission_sampling "NONE"), so the lift costs nothing in noise or
-    memory, and nothing is linked.
+    """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): each of
+    the targets' materials glows a little in its own colour (shading.lift, which says what amount means and how a
+    lift adds to a glow already there).
 
     targets: a material, an object (its material slots), a collection (the materials of all its objects, its child
     collections' included, such as a tree's '<name>.wood'), or a list of these. Each material is lifted once, in the
-    order first met; a collection's objects are taken by name. Every object that shares a lifted material lifts too.
-    A shader that already emits (the apple tree's ember glow, or an earlier lift) keeps that and the lift is added
-    to it; its own glow is then not sampled as a light either. A second call on a material adds to the first (two
-    lifts of 0.2 make one of 0.4). Raises ValueError, before changing anything, for an amount not above 0 or a
-    material with no Principled BSDF in its node tree (node groups are not searched). Returns the materials lifted."""
+    order first met; a collection's objects are taken by name. Every object that shares a lifted material lifts too,
+    and a second call on a material adds to the first (two lifts of 0.2 make one of 0.4). Raises ValueError, before
+    changing anything, for an amount not above 0 or a material with no Principled BSDF in its node tree, and
+    TypeError for a target of another kind. Returns the materials lifted."""
     if not amount > 0.0:
         raise ValueError(f"shade_lift: amount must be above 0, not {amount}")
-    mats = _materials(targets)
-    for m in mats:
-        if not (m.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes)):
-            raise ValueError(f"shade_lift: material '{m.name}' has no Principled BSDF to lift")
-    for m in mats:
-        tree = m.node_tree
-        for n in [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]:
-            base, colour, strength = n.inputs["Base Color"], n.inputs["Emission Color"], n.inputs["Emission Strength"]
-            if not strength.is_linked and strength.default_value == 0.0:
-                _feed(tree, base, colour)
-                strength.default_value = amount
-                continue
-            own, lift, both = (tree.nodes.new("ShaderNodeVectorMath") for _ in range(3))
-            own.operation, lift.operation, both.operation = "SCALE", "SCALE", "ADD"
-            _feed(tree, colour, own.inputs[0])
-            _feed(tree, strength, own.inputs["Scale"])
-            _feed(tree, base, lift.inputs[0])
-            lift.inputs["Scale"].default_value = amount
-            tree.links.new(own.outputs[0], both.inputs[0])
-            tree.links.new(lift.outputs[0], both.inputs[1])
-            tree.links.new(both.outputs[0], colour)
-            for link in list(strength.links):
-                tree.links.remove(link)
-            strength.default_value = 1.0
-        m.cycles.emission_sampling = "NONE"
-    return mats
+    return shading.lift(_materials(targets), amount, who="shade_lift")
 
 
 # ------------------------------------------------------------------------------------------------- lamps a page aims

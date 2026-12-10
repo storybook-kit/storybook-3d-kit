@@ -1,4 +1,5 @@
-"""core helpers whose output must not depend on the process: merged attributes, distance fields, the sky world."""
+"""core helpers whose output must not depend on the process: merged attributes, distance fields, the sky world; and
+the helpers for built objects (mesh_points, with_children, swell)."""
 import unittest
 
 import bpy
@@ -31,6 +32,33 @@ class Core(unittest.TestCase):
         (mix,) = [n for n in w.node_tree.nodes if n.bl_idname == "ShaderNodeMix"]
         self.assertTrue(any(l.from_node == mix and l.to_node.bl_idname == "ShaderNodeBackground"
                             for l in w.node_tree.links))
+
+
+class ChangingBuilt(unittest.TestCase):
+    def test_mesh_points_are_world_positions(self):
+        g = core.Geo(np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), np.zeros((0, 4), int),
+                     np.array([[0, 1, 2]]))
+        ob = g.to_object("core-test.tri", matrix=core.frame((1.0, 2.0, 3.0), core.rot("z", 90.0) * 2.0))
+        bpy.context.view_layer.update()
+        np.testing.assert_allclose(core.mesh_points(ob), [[1.0, 4.0, 3.0], [-1.0, 2.0, 3.0], [1.0, 2.0, 5.0]], atol=1e-6)
+        with self.assertRaises(ValueError):
+            core.mesh_points(core.empty("core-test.empty"))
+
+    def test_with_children_reaches_every_depth(self):
+        a = core.empty("core-test.a")
+        b = core.empty("core-test.b", parent=a)
+        c = core.empty("core-test.c", parent=b)
+        self.assertEqual(core.with_children(a), [a, b, c])
+
+    def test_swell_scales_every_instance(self):
+        src = core.hide_source(tri({}).to_object("core-test.src"))
+        ob = core.scatter("core-test.scatter", src, np.zeros((4, 3)), np.zeros((4, 3)), np.array([1.0, 2.0, 3.0, 4.0]))
+        self.assertIs(core.swell(ob, 1.5), ob)
+        v = np.empty(12, np.float32)
+        ob.data.attributes["inst_scale"].data.foreach_get("vector", v)
+        np.testing.assert_allclose(v.reshape(4, 3), np.repeat([[1.5], [3.0], [4.5], [6.0]], 3, 1))
+        with self.assertRaises(ValueError):
+            core.swell(src, 1.5)
 
 
 if __name__ == "__main__":

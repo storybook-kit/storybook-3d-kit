@@ -1,5 +1,8 @@
-"""The bee's upper lid: _lid_threshold turns eye_open (the share of the eye that shows to someone looking at the
-face) into the cap threshold the lid mesh is cut at."""
+"""The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
+into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
+(placed, stretched); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
+keep; and the court round her (swarm.court_layout and court_clear on numbers, swarm.court built)."""
+import inspect
 import math
 import unittest
 
@@ -286,6 +289,305 @@ class CurlFace(unittest.TestCase):
             for ob in list(coll.all_objects):
                 bpy.data.objects.remove(ob)
             bpy.data.collections.remove(coll)
+
+
+
+class Bent(unittest.TestCase):
+    """bent: the identity before `start`, an even arc after it that keeps lengths along the axis and distances from
+    it, turned by `angle` at the tip."""
+    A = bee.frame((0.3, 1.1, -0.2), bee.rot("x", -25.0) @ bee.rot("z", 10.0))
+    RY, START, ANGLE = 3.0, 1.0, 80.0
+
+    def own(self, q):
+        return bee.apply(self.A, np.asarray(q, np.float64))
+
+    def back(self, p):
+        return (np.asarray(p) - self.A[:3, 3]) @ self.A[:3, :3]
+
+    def test_identity_before_start(self):
+        q = np.stack([np.linspace(-1, 1, 7), np.linspace(-3.0, self.START, 7), np.linspace(-0.5, 0.6, 7)], 1)
+        got = bee.bent(self.own(q), self.A, self.RY, self.START, self.ANGLE)
+        np.testing.assert_allclose(got, self.own(q), atol=1e-12)
+
+    def test_the_arc_keeps_its_length_and_turns_by_angle(self):
+        y = np.linspace(self.START, self.RY, 2001)
+        axis = self.back(bee.bent(self.own(np.stack([0 * y, y, 0 * y], 1)), self.A, self.RY, self.START, self.ANGLE))
+        self.assertAlmostEqual(float(np.linalg.norm(np.diff(axis, axis=0), axis=1).sum()), self.RY - self.START, places=6)
+        tip = axis[-1] - axis[-2]
+        a = math.radians(self.ANGLE)
+        np.testing.assert_allclose(tip / np.linalg.norm(tip), [0.0, math.cos(a), -math.sin(a)], atol=1e-3)
+
+    def test_points_keep_their_distance_from_the_axis(self):
+        y = np.linspace(self.START, self.RY, 9)
+        on = bee.bent(self.own(np.stack([0 * y, y, 0 * y], 1)), self.A, self.RY, self.START, self.ANGLE)
+        off = bee.bent(self.own(np.stack([0 * y, y, 0 * y + 0.4], 1)), self.A, self.RY, self.START, self.ANGLE)
+        np.testing.assert_allclose(np.linalg.norm(off - on, axis=1), 0.4, atol=1e-12)
+
+    def test_no_angle_and_a_start_past_the_tip(self):
+        P = self.own([[0.0, 2.5, 0.1]])
+        np.testing.assert_array_equal(bee.bent(P, self.A, self.RY, self.START, 0.0), P)
+        for start in (-0.1, self.RY):
+            with self.assertRaises(ValueError):
+                bee.bent(P, self.A, self.RY, start, self.ANGLE)
+
+
+QUEEN_POSE = dict(preset="lay", ground=1.9, pitch=6.0, abdomen_curl=10.0)
+QUEEN_AT = dict(kind="queen", location=(0.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), heading=(-1.0, 0.0, 0.2), scale=1.2)
+
+
+class Placing(unittest.TestCase):
+    """placed works out what make_bee does, with make_bee's defaults, and refuses what make_bee does not take."""
+
+    def test_placed_is_what_make_bee_records(self):
+        import bpy
+        coll = bpy.data.collections.new("placed-test")
+        p = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)
+        root = bee.make_bee(coll, pose=bee.pose(**QUEEN_POSE), lod=2, name="PlacedQueen", **QUEEN_AT)
+        info = bee.rig(root)
+        np.testing.assert_array_equal(info["matrix"], p.matrix)
+        self.assertEqual((info["scale"], info["ground"], info["kind"]), (p.scale, p.ground, p.kind))
+        np.testing.assert_array_equal(info["location"], p.location)
+        np.testing.assert_array_equal(info["normal"], p.normal)
+        np.testing.assert_array_equal(bee.body_point(p._asdict(), "head", (0.0, -1.0, 0.0)),
+                                      bee.body_point(root, "head", (0.0, -1.0, 0.0)))
+        np.testing.assert_array_equal(bee.mouth_point(p._asdict()), bee.mouth_point(root))
+        for ob in list(coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(coll)
+
+    def test_placed_takes_make_bees_defaults(self):
+        p = bee.placed()
+        self.assertEqual(p.kind, "worker")
+        np.testing.assert_array_equal(p.location, [0.0, 0.0, 0.0])
+        self.assertEqual(p.design, bee.design_for("worker", 7))
+        with self.assertRaisesRegex(TypeError, "lod"):
+            bee.placed(lod=1)
+
+    def test_placed_has_make_bees_placement_parameters_and_defaults(self):
+        mine = inspect.signature(bee.placed).parameters
+        theirs = inspect.signature(bee.make_bee).parameters
+        self.assertEqual(list(mine), ["kind", "pose", "expression", "seed", "location", "normal", "heading", "scale",
+                                      "design"])
+        for name, p in mine.items():
+            self.assertIn(name, theirs)
+            self.assertEqual(p.default, theirs[name].default, name)
+
+    def test_stretched_is_what_lengthen_leaves_and_keeps_its_input(self):
+        rig = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict()
+        M0 = rig["matrix"].copy()
+        once = bee.stretched(rig, 1.3)
+        self.assertNotIn("built_matrix", rig)
+        np.testing.assert_array_equal(rig["matrix"], M0)
+        np.testing.assert_array_equal(once["matrix"], M0 @ np.diag([1.0, 1.3, 1.0, 1.0]))
+        np.testing.assert_array_equal(once["built_matrix"], M0)
+        self.assertEqual(once["along"], 1.3)
+        again = bee.stretched(bee.stretched(rig, 1.8), 1.3)              # from as built, as a second lengthen
+        np.testing.assert_array_equal(again["matrix"], once["matrix"])
+
+
+class ChangingBuilt(unittest.TestCase):
+    """lengthen, bend_tail and tail_tip agree with each other on a built queen and keep their order; milky_wings,
+    drop_fuzz and swarm.without_fuzz take what they say and refuse a bee without it, changing nothing; swarm.court
+    stands round her."""
+
+    def setUp(self):
+        import bpy
+        self.coll = bpy.data.collections.new("change-test")
+        bpy.context.scene.collection.children.link(self.coll)
+
+    def tearDown(self):
+        import bpy
+        for ob in list(self.coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(self.coll)
+
+    def queen(self, name, lod=2, **more):
+        return bee.make_bee(self.coll, pose=bee.pose(**QUEEN_POSE), lod=lod, name=name, **QUEEN_AT, **more)
+
+    def test_tail_tip_is_where_the_built_tail_ends(self):
+        root = self.queen("ChangeQueen")
+        body = bee.rig(root)["body"]
+        ry = float(body.abd_r[1])
+        self.assertEqual([o.name for o in bee.bend_tail(root, 0.5, 80.0)], ["ChangeQueen.body", "ChangeQueen.fuzz"])
+        self.assertEqual(bee.lengthen(root, 1.2), root)
+        M = bee.world_matrix(root)
+        np.testing.assert_array_equal(bee.rig(root)["matrix"], M)
+        ends = bee.bent(bee.apply(body.A, np.array([[0.0, ry, 0.0], [0.0, ry - 0.7, 0.0]])), body.A, ry, 0.5 * ry, 80.0)
+        tip, sunk = bee.tail_tip(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT), 1.2, 0.5, 80.0)
+        np.testing.assert_array_equal(np.array([tip, sunk]), bee.apply(M, ends))
+        self.assertEqual(bee.rig(root)["bent"], (0.5, 80.0))
+
+    def test_start_share_is_checked_in_its_own_terms(self):
+        root = self.queen("ChangeShare")
+        for share in (-0.1, 1.0, 3.2):
+            with self.assertRaisesRegex(ValueError, "start_share"):
+                bee.bend_tail(root, share, 80.0)
+            with self.assertRaisesRegex(ValueError, "start_share"):
+                bee.tail_tip(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT), start_share=share, angle=80.0)
+        self.assertNotIn("bent", bee.rig(root))
+
+    def test_lengthen_moves_body_points_and_keeps_the_thorax(self):
+        root = self.queen("ChangeLong")
+        centre, head = bee.body_point(root, "thorax"), bee.body_point(root, "head")
+        mouth = bee.mouth_point(root)
+        M0 = bee.rig(root)["matrix"]
+        bee.lengthen(root, 1.5)
+        M = bee.rig(root)["matrix"]
+        np.testing.assert_array_equal(bee.rig(root)["built_matrix"], M0)
+        np.testing.assert_allclose(np.array(root.matrix_world), M, atol=1e-5)
+        np.testing.assert_allclose(bee.body_point(root, "thorax"), centre, atol=1e-9)
+        np.testing.assert_allclose(bee.body_point(root, "head") - centre, (head - centre) @ (M @ np.linalg.inv(M0))[:3, :3].T,
+                                   atol=1e-9)
+        self.assertGreater(np.linalg.norm(bee.mouth_point(root) - centre), np.linalg.norm(mouth - centre))
+
+    def test_a_second_lengthen_replaces_the_first(self):
+        once, twice = self.queen("ChangeOnce"), self.queen("ChangeTwice")
+        bee.lengthen(once, 1.3)
+        bee.lengthen(twice, 1.8)
+        bee.lengthen(twice, 1.3)
+        np.testing.assert_array_equal(bee.world_matrix(twice), bee.world_matrix(once))
+        self.assertEqual(bee.rig(twice)["along"], 1.3)
+
+    def test_bend_tail_once_and_before_lengthen(self):
+        bent_twice = self.queen("ChangeBentTwice")
+        bee.bend_tail(bent_twice, 0.5, 80.0)
+        with self.assertRaisesRegex(ValueError, "bent already"):
+            bee.bend_tail(bent_twice, 0.5, 80.0)
+        long_first = self.queen("ChangeLongFirst")
+        bee.lengthen(long_first, 1.2)
+        with self.assertRaisesRegex(ValueError, "lengthened already"):
+            bee.bend_tail(long_first, 0.5, 80.0)
+        self.assertNotIn("bent", bee.rig(long_first))
+
+    def test_bend_tail_moves_only_the_end_of_the_skin(self):
+        import bpy
+        root = self.queen("ChangeBend")
+        me = bpy.data.objects["ChangeBend.body"].data
+        before = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", before)
+        bee.bend_tail(root, 0.5, 80.0)
+        after = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", after)
+        moved = np.linalg.norm((after - before).reshape(-1, 3), axis=1) > 1e-4
+        self.assertTrue(moved.any())
+        self.assertGreater((~moved).sum(), moved.sum())
+        with self.assertRaises(ValueError):
+            bee.bend_tail(self.empty_bee(), 0.5, 80.0)
+
+    def empty_bee(self):
+        import bpy
+        root = self.queen("ChangeBare")
+        bpy.data.objects.remove(bpy.data.objects["ChangeBare.body"])
+        return root
+
+    def test_drop_fuzz(self):
+        import bpy
+        root = self.queen("ChangeFuzz")
+        self.assertEqual(bee.drop_fuzz(root), root)
+        self.assertIsNone(bpy.data.objects.get("ChangeFuzz.fuzz"))
+        with self.assertRaises(ValueError):
+            bee.drop_fuzz(root)
+
+    def test_milky_wings(self):
+        root = self.queen("ChangeWings", lod=1, cell=0.1, fuzz_density=50.0)
+        clear = [o.data.materials[0] for o in root.children if ".wing." in o.name]
+        with self.assertRaises(ValueError):                         # a crowd bee among them: nothing changes
+            bee.milky_wings([root, self.queen("ChangeCrowd")], 0.1, "change-test.wing.crowd")
+        self.assertEqual([o.data.materials[0] for o in root.children if ".wing." in o.name], clear)
+        wings = bee.milky_wings([root], 0.1, "change-test.wing")
+        self.assertEqual(sorted(o.name for o in wings), sorted(o.name for o in root.children if ".wing." in o.name))
+        self.assertEqual(len(wings), 4)
+        film = wings[0].data.materials[0]
+        self.assertEqual(film.name, "change-test.wing")
+        self.assertTrue(all(o.data.materials[0] == film for o in wings))
+
+    def test_without_fuzz(self):
+        from storybook3d.cast import swarm
+        variants, _ = swarm.sources(self.coll, [(bee.pose("stand"), 1.0)], 1, "change-test.crowd")
+        bare = swarm.without_fuzz(variants)
+        self.assertEqual([o.type for o in variants[0] if o not in bare[0]], ["CURVES"])
+        self.assertTrue(bare[0])
+
+    def test_court_stands_round_a_lengthened_queen_and_keeps_her_clear(self):
+        from storybook3d.cast import swarm
+        root = self.queen("ChangeCourtQueen")
+        bee.lengthen(root, 1.2)
+        court = swarm.court(self.coll, root, seed=3, name="change-test.att", cell=0.12, fuzz_density=20.0)
+        self.assertEqual([r.name for r in court.roots], [f"change-test.att.{k}" for k in range(7)]
+                         + ["change-test.att.feed.0", "change-test.att.feed.1"])
+        self.assertEqual(court.drop.name, "change-test.att.drop")
+        self.assertNotIn(court.drop, court.roots)
+        places = swarm.court_layout(bee.rig(root), seed=3, name="change-test.att")
+        for r, p in zip(court.roots, places):                      # each stands where court_layout put her
+            np.testing.assert_array_equal(bee.rig(r)["matrix"], bee.placed(
+                kind="worker", pose=p.pose, expression=p.expression, seed=p.seed, location=p.location,
+                normal=p.normal, heading=p.heading, scale=p.scale).matrix)
+        centre = bee.rig(root)["location"]
+        far = centre + bee.world_matrix(root)[:3, 0] * 40.0
+        self.assertEqual(court.clear(np.array([centre, far])).tolist(), [True, False])
+        with self.assertRaises(ValueError):
+            swarm.court(self.coll, root, name="change-test.design", design={"curl_radius": 0.2})
+
+
+class CourtLayout(unittest.TestCase):
+    """court_layout and court_clear on numbers: a queen placed, not built."""
+
+    def queen(self, along=1.0):
+        return bee.stretched(bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict(), along)
+
+    def test_the_ring_and_the_two_at_her_head(self):
+        from storybook3d.cast import swarm
+        q = self.queen(1.2)
+        places = swarm.court_layout(q, seed=3, name="att")
+        self.assertEqual([p.name for p in places], [f"att.{k}" for k in range(7)] + ["att.feed.0", "att.feed.1"])
+        self.assertEqual([p.feeds for p in places], [False] * 7 + [True, False])
+        loc, n = q["location"], q["normal"]
+        for p in places:                                            # on her surface, clear of her, facing her
+            self.assertAlmostEqual(float((p.location - loc) @ n), 0.0, places=9)
+            self.assertGreater(float(np.linalg.norm(p.location - loc)), 3.0)
+            self.assertAlmostEqual(float(p.heading @ n), 0.0, places=9)
+            np.testing.assert_array_equal(p.normal, n)
+            self.assertGreater(float(p.heading @ (loc - p.location)), 0.0)
+        ring = places[:7]
+        self.assertEqual([p.touch for p in ring], ["antenna_target" in p.pose for p in ring])
+        self.assertGreaterEqual(sum(p.touch for p in ring), 3)
+        self.assertEqual(places[7].pose["tongue_target"].tolist(), bee.mouth_point(q).tolist())
+        left = np.cross(bee.world_matrix(q)[:3, 1], n)              # four on one flank, three on the other
+        self.assertEqual(sorted(int(np.sign((p.location - loc) @ left)) for p in ring), [-1] * 3 + [1] * 4)
+
+    def test_a_rig_is_needed_not_a_root(self):
+        from storybook3d.cast import swarm
+        for wrong in (object(), [self.queen()]):
+            with self.assertRaisesRegex(TypeError, r"^expected a rig \(bee.rig\(root\)\), got "):
+                swarm.court_layout(wrong)
+            with self.assertRaisesRegex(TypeError, "^expected a rig"):
+                swarm.court_clear(wrong, [])
+
+    def test_the_same_seed_gives_the_same_court(self):
+        from storybook3d.cast import swarm
+        a, b = swarm.court_layout(self.queen(), seed=5), swarm.court_layout(self.queen(), seed=5)
+        c = swarm.court_layout(self.queen(), seed=6)
+        self.assertTrue(all(np.array_equal(x.location, y.location) for x, y in zip(a, b)))
+        self.assertFalse(all(np.array_equal(x.location, y.location) for x, y in zip(a, c)))
+
+    def test_clear_keeps_the_court_her_and_the_comb_behind_her(self):
+        from storybook3d.cast import swarm
+        q = self.queen(1.2)
+        places = swarm.court_layout(q, seed=3)
+        clear = swarm.court_clear(q, places, margin=2.0)
+        loc, n = q["location"], q["normal"]
+        back = bee.world_matrix(q)[:3, 1] / np.linalg.norm(bee.world_matrix(q)[:3, 1])
+        tail = bee.body_point(q, "abdomen", (0.0, float(q["body"].abd_r[1]), 0.0))
+        side = np.cross(back, n)
+        pts = np.array([loc,                                        # under her
+                        tail + back * 2.0 - n * ((tail - loc) @ n),  # the open comb behind her tail
+                        places[0].location,                         # where one of the court stands
+                        loc + side * 60.0,                          # far off to her side
+                        loc - back * 60.0])                         # far ahead of her
+        self.assertEqual(clear(pts).tolist(), [True, True, True, False, False])
+        wider = swarm.court_clear(q, places, margin=30.0)
+        self.assertTrue(wider(loc + side * 30.0)[0])
+        self.assertFalse(clear(loc + side * 30.0)[0])
 
 
 if __name__ == "__main__":

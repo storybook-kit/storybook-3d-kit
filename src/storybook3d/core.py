@@ -176,6 +176,21 @@ def empty(name, collection=None, parent=None, matrix=None):
     return add_object(name, None, collection, parent, matrix)
 
 
+def with_children(root):
+    """An object and everything parented under it, at any depth: the root first."""
+    return [root] + list(root.children_recursive)
+
+
+def mesh_points(ob):
+    """World positions (N, 3) of a mesh object's vertices, from its matrix_world: update the view layer first if it
+    has just been placed or parented."""
+    if ob.type != "MESH":
+        raise ValueError(f"mesh_points: {ob.name} is a {ob.type} object, not a mesh")
+    co = np.empty(len(ob.data.vertices) * 3, np.float32)
+    ob.data.vertices.foreach_get("co", co)
+    return apply(np.array(ob.matrix_world, np.float64), co.reshape(-1, 3))
+
+
 # ------------------------------------------------------------------------------------------------- primitives
 
 
@@ -504,6 +519,19 @@ def hide_source(ob):
     ob.hide_render = True
     ob.hide_viewport = True
     return ob
+
+
+def swell(instancer, factor):
+    """Scale every instance of a scatter() object by `factor` about its own point (true-to-size eggs in a comb read
+    as nothing on the page). A second call scales again. Raises ValueError for an object scatter() did not make.
+    Returns the instancer."""
+    scale = instancer.data.attributes.get("inst_scale") if instancer.type == "MESH" else None
+    if scale is None:
+        raise ValueError(f"swell: {instancer.name} is not an instancer made by scatter()")
+    v = np.empty(len(scale.data) * 3, np.float32)
+    scale.data.foreach_get("vector", v)
+    scale.data.foreach_set("vector", v * factor)
+    return instancer
 
 
 # ------------------------------------------------------------------------------------------------- shader node helpers
