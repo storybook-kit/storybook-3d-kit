@@ -275,6 +275,25 @@ class RenderArgs(unittest.TestCase):
         # every render() option but the ones a calling command passes for itself
         self.assertEqual(set(inspect.signature(cli.render).parameters) - set(ours), {"hide", "cli", "versions"})
 
+    def test_every_argument_is_read(self):
+        # render_kwargs reads each argument add_render_args adds: without any one of them it fails, so a flag added
+        # to the parser and forgotten in render_kwargs cannot be dropped without notice.
+        parser = cli.add_render_args(argparse.ArgumentParser())
+        args = vars(parser.parse_args(self.FLAGS))
+        dests = {a.dest for a in parser._actions if a.dest != "help"}
+        self.assertEqual(dests, set(args))
+        for dest in sorted(dests):
+            with self.subTest(dest), self.assertRaises(AttributeError):
+                cli.render_kwargs(argparse.Namespace(**{k: v for k, v in args.items() if k != dest}))
+
+    def test_every_set_has_the_same_help(self):
+        for command in (["render"], ["build"], ["repeat"]):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                cli.main([*command, "--help"])
+            self.assertIn("--set KEY=VALUE a shot parameter, repeatable; a value starting with { or [ is JSON, "
+                          "otherwise a number, true, false, none or a string", " ".join(out.getvalue().split()))
+
     def test_defaults(self):
         theirs, ours = self.kwargs(["tests/shots/tiny.py", "--out", "t.png"])
         self.assertEqual(ours, theirs)

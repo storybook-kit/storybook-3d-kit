@@ -186,11 +186,11 @@ def scene_digest(scene=None):
 def main(argv=None):
     import argparse
 
-    from .cli import _params, _set_arg, load_shot
+    from .cli import _params, add_set_arg, load_shot
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("shot")
-    ap.add_argument("--set", action="append", default=[], type=_set_arg)
+    add_set_arg(ap)
     ap.add_argument("--width", type=int)
     ap.add_argument("--height", type=int)
     ap.add_argument("--parts", help="write every part's hash here as JSON, to diff two builds")

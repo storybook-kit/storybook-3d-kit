@@ -104,6 +104,7 @@ the commands do.
 - `add_render_args(parser)` adds `storybook3d render`'s arguments (the shot, `--out` and every flag above) to an
   argparse parser, and `render_kwargs(args)` turns what it parsed into `render()`'s keyword arguments. The render
   command is built with both, so a command that builds its own render command with them takes the same flags.
+  `add_set_arg(parser)` adds `--set` alone, as `build` and `repeat` take it.
 
 ## Shots
 

@@ -551,6 +551,27 @@ def _repeat_command(a):
     return 1
 
 
+_SET_HELP = ("a shot parameter, repeatable; a value starting with { or [ is JSON, otherwise a number, true, false, "
+             "none or a string")
+
+
+def add_set_arg(parser):
+    """Add --set KEY=VALUE to an argparse parser and return it: the shot's parameters, repeatable, each checked as it is
+    parsed so a malformed one stops the command before it builds. render, build and repeat take it this way, and so
+    can a command built on this one."""
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg, help=_SET_HELP)
+    return parser
+
+
+def _add_size_args(parser):
+    """--width, --height and --samples, as render and build both take them."""
+    parser.add_argument("--width", type=int, help="the canvas width in pixels (default: the shot's SIZE)")
+    parser.add_argument("--height", type=int, help="the canvas height in pixels (default: the shot's SIZE)")
+    parser.add_argument("--samples", type=int, help="Cycles samples (default: the shot's SAMPLES), also given to the "
+                        "shot as params['samples']")
+    return parser
+
+
 def add_render_args(parser):
     """Add `storybook3d render`'s arguments to an argparse parser and return it: the shot, --out, and the flags for
     size, scale, crop, samples, adaptive threshold, threads, seed, denoiser and shot parameters (--set). main's render
@@ -558,22 +579,20 @@ def add_render_args(parser):
     adding only its own flags, takes the same flags with the same defaults and cannot drift from storybook3d's."""
     parser.add_argument("shot")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--width", type=int)
-    parser.add_argument("--height", type=int)
+    _add_size_args(parser)
     parser.add_argument("--scale", type=float, default=1.0, help="render at this fraction of the size (previews)")
     parser.add_argument("--crop", type=lambda s: [int(v) for v in s.split(",")], help="x,y,w,h in full-size pixels")
-    parser.add_argument("--samples", type=int)
     parser.add_argument("--adaptive-threshold", type=float)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-denoise", action="store_true")
-    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
-    return parser
+    return add_set_arg(parser)
 
 
 def render_kwargs(args):
     """The keyword arguments render() takes, from what a parser set up by add_render_args parsed. Arguments a caller
-    added for itself (film3d's --hide, say) are not among them: the caller passes those to render() itself."""
+    added for itself (film3d's --hide, say) are not among them: the caller passes those to render() itself. A test
+    checks that every argument add_render_args adds is read here, so none is dropped."""
     return {"shot": args.shot, "out": args.out, "width": args.width, "height": args.height, "scale": args.scale,
             "crop": args.crop, "samples": args.samples, "adaptive_threshold": args.adaptive_threshold,
             "threads": args.threads, "seed": args.seed, "denoise": not args.no_denoise, "sets": args.set}
@@ -585,10 +604,7 @@ def main(argv=None):
     add_render_args(sub.add_parser("render", help="render a shot and write its record"))
     b = sub.add_parser("build", help="build a shot without rendering: layout boxes, problems, build hash, memory")
     b.add_argument("shot")
-    b.add_argument("--width", type=int)
-    b.add_argument("--height", type=int)
-    b.add_argument("--samples", type=int, help="as given to render, for a shot that reads them while building")
-    b.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
+    add_set_arg(_add_size_args(b))
     v = sub.add_parser("verify", help="render a record's shot again and compare the hashes")
     v.add_argument("record")
     v.add_argument("--out", help="where to write the second image (default: a temporary folder)")
@@ -599,7 +615,7 @@ def main(argv=None):
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", type=_set_arg)
+    add_set_arg(p)
     p.add_argument("--out-dir", help="where to keep the runs (default: a temporary folder); run<N>.png and "
                    "run<N>.json already in it are replaced")
     a = ap.parse_args(argv)
