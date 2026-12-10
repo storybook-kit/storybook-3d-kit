@@ -46,7 +46,7 @@ class Compare(unittest.TestCase):
 class Load(unittest.TestCase):
     def test_the_honey_builds_file_names_its_pages_shots(self):
         found = pages.load(ROOT / "books" / "honey" / "builds.json")
-        self.assertEqual(list(found), ["HONEY-cover", "HONEY-01", "HONEY-02", "HONEY-07"])
+        self.assertEqual(list(found), ["HONEY-cover", "HONEY-01", "HONEY-02", "HONEY-05", "HONEY-07"])
         for shot, sha in found.values():
             self.assertTrue(shot.is_file())
             self.assertRegex(sha, r"^[0-9a-f]{64}$")

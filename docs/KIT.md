@@ -24,6 +24,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `books/honey/honey_cover.py` | the cover: Clover flying at the reader over the clover, Marigold among the lavender, Rafi far off with his glass |
 | `books/honey/honey_01.py` | HONEY-01: Rafi crouched in the clover holding out his glass, and in its lens a clover head with Clover on it, a larger model that only the glass shows |
 | `books/honey/honey_02.py` | HONEY-02: the cut-away hollow in the apple tree at dawn, Clover on the left page and the Queen's court on the right |
+| `books/honey/honey_05.py` | HONEY-05: Clover close on a leaf in the flower bed, Auntie Marigold behind her, and a dandelion, a borage flower and a pot marigold each beside its twin as a bee sees it, in a window that is a cell of comb |
 | `books/honey/honey_07.py` | HONEY-07: Clover on a clover head at a bee's eye level, and Rafi's eye, enlarged in his glass, looking at her |
 
 ## Rules for kit code

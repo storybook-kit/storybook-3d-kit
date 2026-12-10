@@ -11,6 +11,10 @@
   "shot": "honey_02.py",
   "build_sha256": "a800ef2099bfcf7ad9b25a5b841fb2fcb2da1d7a083b04f3bf21196e28f17e69"
  },
+ "HONEY-05": {
+  "shot": "honey_05.py",
+  "build_sha256": "3767d08c560fa2cb9ff8c79a17b41bab4ab4b45156b044b103374787b9cf308c"
+ },
  "HONEY-07": {
   "shot": "honey_07.py",
   "build_sha256": "948b5db5d7cc129e0a853aae37a808a160a7fbd104da3441100b54adab2255d5"
