@@ -1,8 +1,7 @@
 """light.add_haze: a hazed material that emitted nothing before is not sampled as a lamp; one with its own emission
 keeps Cycles' default, so its light still reaches the scene. light.shade_lift on a built tree's wood. light.lamp and
 light.spot: their power for what arrives on the axis in either unit, and, rendered, that a sun, a disc lamp and a
-spot asked for the same give the same. Painted shadow: what a Silhouette hides, the share of a lamp it keeps from a
-point, and the attributes paint_dark and shade_under write."""
+spot asked for the same give the same."""
 import math
 import tempfile
 import unittest
@@ -226,77 +225,6 @@ class OnAxis(unittest.TestCase):
                                                                cone=60.0, blend=0.0))):
             with self.subTest(name):
                 self.assertAlmostEqual((self.lit(make) - world) / sun, 1.0, delta=0.015)
-
-
-
-def square(half=2.0, y=0.0, step=0.25):
-    """The points of a flat square 2 * half across in the plane y, centred on the Y axis."""
-    u = np.arange(-half, half + 1e-9, step)
-    x, z = np.meshgrid(u, u, indexing="ij")
-    return np.stack([x.ravel(), np.full(x.size, y), z.ravel()], 1)
-
-
-class PaintedShadow(unittest.TestCase):
-    EYE = np.array([0.0, -10.0, 0.0])
-
-    def test_silhouette_hides_only_what_is_behind_it(self):
-        s = light.Silhouette(square(), cell=0.25)
-        pts = np.array([[0.0, 10.0, 0.0],        # straight behind it
-                        [1.5, 5.0, -1.5],        # behind it, off the axis, still inside its outline
-                        [6.0, 10.0, 0.0],        # behind, past its edge as seen from the eye
-                        [0.0, -5.0, 0.0],        # between the eye and it
-                        [0.0, 0.0, 0.0]])        # on it
-        np.testing.assert_array_equal(s.hides(self.EYE, pts), [True, True, False, False, False])
-
-    def test_silhouette_needs_points(self):
-        with self.assertRaises(ValueError):
-            light.Silhouette(np.zeros((0, 3)))
-
-    def test_shadow_share_is_whole_behind_none_beside_and_soft_at_the_edge(self):
-        s = light.Silhouette(square(), cell=0.25)
-        pts = np.stack([np.arange(0.0, 9.5, 0.5), np.full(19, 10.0), np.zeros(19)], 1)    # outward from behind it
-        share = light.shadow_share(pts, self.EYE, 2.0, [s])
-        self.assertEqual(share[0], 1.0)
-        self.assertEqual(share[-1], 0.0)
-        self.assertTrue(np.all(np.diff(share) <= 0.0))
-        self.assertGreaterEqual(int(((share > 0.0) & (share < 1.0)).sum()), 3)     # a soft edge, not a step
-        self.assertEqual(light.shadow_share(pts, self.EYE, 2.0, []).tolist(), [0.0] * 19)
-
-    def test_shade_by_and_paint_dark(self):
-        m, N = kit.material("shadow-test.wax")
-        N.output(N.principled(**{"Base Color": (0.8, 0.6, 0.3, 1.0)}))
-        light.shade_by(m)
-        out = next(n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
-        mix = out.inputs["Surface"].links[0].from_node
-        self.assertEqual(mix.bl_idname, "ShaderNodeMixShader")
-        self.assertEqual(mix.inputs[0].links[0].from_node.attribute_name, "dark")
-        g = kit.Geo(square(1.0, step=1.0), np.zeros((0, 4), int), np.array([[0, 1, 2]]))
-        ob = g.to_object("shadow-test.sheet", material=m)
-        bpy.context.view_layer.update()
-        light.paint_dark([ob, kit.empty("shadow-test.empty")], lambda p: (p[:, 0] > 0.5).astype(float), 2.0)
-        dark = np.empty(len(ob.data.vertices), np.float32)
-        ob.data.attributes["dark"].data.foreach_get("value", dark)
-        np.testing.assert_allclose(dark, np.where(g.verts[:, 0] > 0.5, 0.9, 0.0))
-
-    def test_shade_by_refuses_an_empty_surface(self):
-        m, _ = kit.material("shadow-test.bare")
-        for n in list(m.node_tree.nodes):
-            m.node_tree.nodes.remove(n)
-        with self.assertRaises(ValueError):
-            light.shade_by(m)
-
-    def test_shade_under_darkens_below_the_surface(self):
-        verts = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, -2.0]])
-        g = kit.Geo(verts, np.zeros((0, 4), int), np.array([[0, 1, 2]])).with_attr("col", np.ones((3, 4)))
-        ob = g.to_object("shadow-test.skin")
-        bpy.context.view_layer.update()
-        light.shade_under(ob, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), strength=0.8, soft=(-0.3, 1.2))
-        col = np.empty(12, np.float32)
-        ob.data.attributes["col"].data.foreach_get("color", col)
-        np.testing.assert_allclose(col.reshape(3, 4)[:, 0], [1.0, 1.0 - 0.8 * kit.smoothstep(-0.3, 1.2, 0.0), 0.2],
-                                   atol=1e-6)
-        with self.assertRaises(ValueError):
-            light.shade_under(ob, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), attribute="paint")
 
 
 if __name__ == "__main__":

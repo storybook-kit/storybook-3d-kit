@@ -8,7 +8,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 
 | Path | Holds |
 |---|---|
-| `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings; changes to built things (`mesh_points`, `swell`, `darken`, `scale_subsurface`, `rescale_materials`) |
+| `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings; helpers for built things (`mesh_points`, `with_children`, `swell`) |
 | `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights); `--parts` to diff two builds |
@@ -17,7 +17,8 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands |
 | `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`; a built bee can be lengthened, her tail bent, her wings made milky), crowds and rings of bees (`swarm.py`), and `eyes.py`, the painted catchlights both use |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
-| `src/storybook3d/light.py` | lighting presets by time of day and place; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade; painted shadow (`Silhouette`, `shadow_share`, `shade_by`, `paint_dark`, `shade_under`) where no lamp may throw it |
+| `src/storybook3d/light.py` | lighting presets by time of day and place, and the sky; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade (it gathers the materials for `shading.lift`) |
+| `src/storybook3d/shading.py` | changing built materials in place (`darken`, `scale_subsurface`, `rescale_materials`, `lift`, `shade_by`), and painted shadow where no lamp may throw it (`Occluder`, `Silhouette`, `shadow_share`, `paint_dark`, `shade_under`) |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
 | `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page |
 

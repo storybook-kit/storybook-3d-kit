@@ -523,13 +523,15 @@ def hide_source(ob):
 
 def swell(instancer, factor):
     """Scale every instance of a scatter() object by `factor` about its own point (true-to-size eggs in a comb read
-    as nothing on the page)."""
+    as nothing on the page). A second call scales again. Raises ValueError for an object scatter() did not make.
+    Returns the instancer."""
     scale = instancer.data.attributes.get("inst_scale") if instancer.type == "MESH" else None
     if scale is None:
         raise ValueError(f"swell: {instancer.name} is not an instancer made by scatter()")
     v = np.empty(len(scale.data) * 3, np.float32)
     scale.data.foreach_get("vector", v)
     scale.data.foreach_set("vector", v * factor)
+    return instancer
 
 
 # ------------------------------------------------------------------------------------------------- shader node helpers
@@ -751,61 +753,6 @@ def mat_fuzz(name, rough=0.42, root_attr="root_col", tip_attr="tip_col"):
     N.set(h, "Random", info.outputs["Random"])
     N.output(h.outputs[0])
     return m
-
-
-# ------------------------------------------------------------------------------------------------- changing built materials
-
-
-def _principled(material):
-    nodes = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"] if material.node_tree else []
-    if not nodes:
-        raise ValueError(f"{material.name} has no Principled BSDF")
-    return nodes
-
-
-def darken(material, rgb):
-    """Multiply a built material's base colour by `rgb` (linear, each 0..1 to darken): a Mix node set to multiply
-    goes in front of the Base Color of its first Principled BSDF, whether that colour is a number or linked."""
-    tree = material.node_tree
-    base = _principled(material)[0].inputs["Base Color"]
-    mix = tree.nodes.new("ShaderNodeMix")
-    mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
-    ins = {s.identifier: s for s in mix.inputs}
-    ins["Factor_Float"].default_value = 1.0
-    ins["B_Color"].default_value = (*rgb, 1.0)
-    if base.links:
-        tree.links.new(base.links[0].from_socket, ins["A_Color"])
-    else:
-        ins["A_Color"].default_value = tuple(base.default_value)
-    tree.links.new(next(o for o in mix.outputs if o.identifier == "Result_Color"), base)
-
-
-def scale_subsurface(material, share):
-    """Multiply the Subsurface Weight of every Principled BSDF in a built material by `share` (0 turns subsurface
-    scattering off: it costs render time and shows nothing on a thing a few pixels across). A linked weight is
-    left as it is."""
-    for n in _principled(material):
-        if not n.inputs["Subsurface Weight"].links:
-            n.inputs["Subsurface Weight"].default_value *= share
-
-
-def rescale_materials(objects, k):
-    """Materials keep some lengths in scene units: how far light travels under the skin (Subsurface Scale) and how
-    deep a bump is (Bump Distance). For a thing built at k times its size, multiply those by k in every material on
-    the objects (each material once), so it looks as it does at its own size. A linked Subsurface Scale is left as
-    it is."""
-    done = set()
-    for ob in objects:
-        for slot in ob.material_slots:
-            m = slot.material
-            if m is None or m.name in done or m.node_tree is None:
-                continue
-            done.add(m.name)
-            for n in m.node_tree.nodes:
-                if n.type == "BUMP":
-                    n.inputs["Distance"].default_value *= k
-                elif n.type == "BSDF_PRINCIPLED" and not n.inputs["Subsurface Scale"].is_linked:
-                    n.inputs["Subsurface Scale"].default_value *= k
 
 
 # ------------------------------------------------------------------------------------------------- lights and camera
