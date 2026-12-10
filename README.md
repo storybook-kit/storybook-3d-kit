@@ -148,7 +148,11 @@ poses, expressions and crowds (`bee.py`, `swarm.py`), Rafi the five-year-old boy
 magnifying glass and apple (`props.py`), the hive and its comb (`hive.py`), a cut-away of it staged for one camera
 (`cutaway.py`) and the trunk the cut leaves standing, with the entrance and its guards (`trunk.py`), the wildflower
 garden, the old apple tree in three seasons and the small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`),
-with light by time of day (`light.py`). `books/honey/SHOTS.md` plans the book's fifteen spreads.
+with light by time of day (`light.py`). For a page that comes closer than the garden's plants, `flora.clover_ball`
+builds a white clover head floret by floret (its look a `flora.CloverBall`), `bee.grains` makes loose pollen,
+`eyes.aimed_glints` paints catchlights where the page aims them, and `core.mat_clear_glass` is the clear glass of a
+lens or of a dome over an eye. `books/honey/SHOTS.md` plans the book's fifteen spreads, and `books/honey/` holds the
+finished pages' shot modules.
 
 ## Layout
 
