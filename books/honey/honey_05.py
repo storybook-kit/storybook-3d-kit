@@ -17,8 +17,10 @@ gold, a cell of the comb, opening on deep violet. Why this one:
   it has an edge. The window is a cut-in with a frame all round, and what is in it ends at the frame (the twin's stalk
     is cut by it), so the twin is never a second flower standing in the bed at another scale or in another light;
   the violet inside is night to a person and the glow shows on it: on the bright garden the pale twin would wash out.
-The twin is the same flower: flora.make_hero with the same seed, height, turn and size, and `ultraviolet=True`. It
-stands at the same distance as its sister, so the two are drawn at one size, a window's width apart.
+The twin is the same flower: flora.make_hero with the same seed, height, turn and size, and `ultraviolet=True` (the
+borage is the kit's one star on a stalk, `stars=1`: its hero borage is otherwise a spray of many stars, and the page
+shows one flower twice). It stands at the same distance as its sister, so the two are drawn at one size, a window's
+width apart.
 
 How it is staged. One level camera in the bed, 22 cm above the ground, the horizon on a row of its own (frame.Level).
 Clover is 3.5 cm from the lens, Marigold 5 cm behind her, the flowers 40 to 70 cm off, and the lawn runs back to the
@@ -28,19 +30,19 @@ stands on, her shadow on it, the sharpness and the haze say so.
 What is not as the kit builds it, or not as a camera would see it:
   the flowers   a lens sharp on Clover's eyes, 3.5 cm off, leaves a flower half a metre away as soft as the far hedge,
                 and the secret pictures would not read. Each flower, with its window, is built on its own line of
-                sight nearer and smaller in proportion (_flower): a thing scaled about the camera has the same
-                picture, only sharper. The cover does the same for Marigold. They stay a little softer than Clover
-                (`flower_blur` pixels), so the eye still goes to her first and reads them as farther off.
+                sight nearer and smaller in proportion (_flower, frame.Level.stand_in): a thing scaled about the
+                camera has the same picture, only sharper. The cover does the same for Marigold. They stay a little
+                softer than Clover (`flower_blur` pixels), so the eye still goes to her first and reads them as
+                farther off.
   Marigold      the same, for her frayed wing edges (`marigold_blur` pixels). She overlaps nothing of Clover's.
   the windows   are the device above: a frame and a violet plate, real surfaces in the sun, the plate a shade lighter
-                behind the flower. What a twin shows outside its frame is cut away in its materials (_seen_through):
-                the picture inside is what the bee sees, and nothing of it hangs out below the frame. The frames
-                throw no shadow: a frame is not a hood.
-  the borage    the kit's hero borage is a spray of many stars; the page shows one flower twice, so it is the kit's
-                star on a stalk built here (_borage).
+                behind the flower. What a twin shows outside its frame is cut away in its materials
+                (shading.seen_through): the picture inside is what the bee sees, and nothing of it hangs out below
+                the frame. The frames throw no shadow: a frame is not a hood.
   the stripes   the kit's bee's-eye flowers carry their stripes in a mid violet that the flowers' own glow washes
                 out. Each twin's stripes are painted again, darker, down every petal or ray from a little past half
-                way out in to the bullseye (_nectar_guides). Only colour changes: the twin's shape is its sister's.
+                way out in to the bullseye (flora.nectar_guides, as GUIDES sets them for each kind). Only colour
+                changes: the twin's shape is its sister's.
   the ocelli    Clover's three small eyes are drawn a little larger and wider apart than the kit's and each has its
                 own catchlight (_small_eyes), so that they read as eyes on the page that counts them.
   the leaf      is built here (_leaf): the kit's leaves are made to be seen from a flower's distance.
@@ -58,7 +60,7 @@ import numpy as np
 from storybook3d import core as kit
 from storybook3d import frame, light, shading
 from storybook3d.cast import bee, eyes
-from storybook3d.core import Geo, apply, smoothstep, unit
+from storybook3d.core import Geo, smoothstep, unit
 from storybook3d.sets import flora, garden
 
 SIZE = (3200, 1600)
@@ -74,14 +76,14 @@ STATS = {}     # what the last build placed (pixels, sizes, distances): for layo
 # twin's (the window's centre). The windows are three cells of one piece of comb: each is APOTHEM pixels in half
 # width and shares a wall with the next, which stands one half width to the right and 1.732 half widths down.
 # ppu: pixels per unit of the flower at its true size and distance (so its true distance is the camera's k / ppu).
-# height: of the flower above its foot, in units. facing: the way the flower looks, in its own frame. front, back: how
-# far in front of the flower's centre the frame stands and how far behind it the plate, in units of the flower's
-# true size.
+# height: of the flower above its foot, in units. facing: the way the flower looks, in its own frame. stars: for the
+# borage, one star on a stalk (flora.make_hero). front, back: how far in front of the flower's centre the frame
+# stands and how far behind it the plate, in units of the flower's true size.
 APOTHEM = 174.0
 PAIRS = (
     dict(kind="dandelion", seed=11, flower=(2243.0, 705.0), window=(2590.0, 705.0), ppu=13.9, height=110.0,
          facing=(0.0, -0.92, 0.38), yaw=0.0, front=8.0, back=10.0),
-    dict(kind="borage", seed=12, flower=(2420.0, 1006.4), window=(2764.0, 1006.4), ppu=17.4, height=60.0,
+    dict(kind="borage", stars=1, seed=12, flower=(2420.0, 1006.4), window=(2764.0, 1006.4), ppu=17.4, height=60.0,
          facing=(0.0, -0.97, -0.10), yaw=0.0, front=7.0, back=13.0),
     dict(kind="marigold", seed=13, flower=(2578.0, 1307.8), window=(2938.0, 1307.8), ppu=9.9, height=130.0,
          facing=(0.0, -0.92, 0.38), yaw=0.0, front=10.0, back=14.0),
@@ -226,84 +228,6 @@ def _leaf_object(coll, name, F, rng, length, half, tip, hairs):
 # ------------------------------------------------------------------------------------------------- the windows
 
 
-def _outline(apothem, n=240, power=CORNER):
-    """A six-sided cell's outline, a corner up, its corners rounded: n points (x right, z up) of the curve where the
-    `power`-norm of a point's three distances from the cell's axes equals `apothem`, its half width."""
-    th = np.arange(n) * 2.0 * math.pi / n
-    r = apothem / sum(np.abs(np.cos(th - a)) ** power for a in (0.0, math.pi / 3, 2 * math.pi / 3)) ** (1.0 / power)
-    return np.stack([r * np.cos(th), r * np.sin(th)], 1)
-
-
-def _hoop(path, depth_r, plane_r, sides=16):
-    """A closed band swept round a closed path that lies in a plane square to +Y (n points, the last joining the
-    first): an oval section depth_r deep (along Y) and plane_r wide. No seam and no ends."""
-    P = np.asarray(path, np.float64)
-    n = len(P)
-    T = unit(np.roll(P, -1, 0) - np.roll(P, 1, 0))
-    D = np.array([0.0, 1.0, 0.0])
-    B = np.cross(T, D)
-    ph = np.arange(sides) * 2.0 * math.pi / sides
-    verts = (P[:, None, :] + depth_r * np.cos(ph)[None, :, None] * D[None, None, :]
-             + plane_r * np.sin(ph)[None, :, None] * B[:, None, :]).reshape(-1, 3)
-    a, b = np.arange(n)[:, None], np.arange(sides)[None, :]
-    i, j = a * sides + b, a * sides + (b + 1) % sides
-    i2, j2 = ((a + 1) % n) * sides + b, ((a + 1) % n) * sides + (b + 1) % sides
-    quads = np.stack([i, j, j2, i2], -1).reshape(-1, 4)
-    q = verts[quads]
-    out = np.cross(q[:, 1] - q[:, 0], q[:, 3] - q[:, 0])
-    if np.sum(out * (q.mean(1) - P.mean(0))) < 0:
-        quads = quads[:, ::-1]
-    return Geo(verts, quads)
-
-
-def _seen_through(material, name, view, px, py, apothem, power=CORNER):
-    """A copy of `material` that shows only inside a window: the six-sided opening `apothem` pixels in half width
-    round canvas pixel (px, py), as the camera `view` sees it. A point is kept when the line from it to the eye
-    crosses the canvas inside the opening, whatever its depth, and is clear everywhere else (no picture, no shadow).
-    The copy is never sampled as a lamp: a twin's glow still shows, and still falls on the plate behind it."""
-    m = material.copy()
-    m.name = name
-    t = m.node_tree
-    out = next(n for n in t.nodes if n.type == "OUTPUT_MATERIAL")
-    src = out.inputs["Surface"].links[0].from_socket
-
-    def math_(op, a, b=None):
-        n = t.nodes.new("ShaderNodeMath")
-        n.operation = op
-        for i, v in enumerate((a, b)):
-            if v is None:
-                continue
-            if isinstance(v, bpy.types.NodeSocket):
-                t.links.new(v, n.inputs[i])
-            else:
-                n.inputs[i].default_value = float(v)
-        return n.outputs[0]
-
-    rel = t.nodes.new("ShaderNodeVectorMath")
-    rel.operation = "SUBTRACT"
-    t.links.new(t.nodes.new("ShaderNodeNewGeometry").outputs["Position"], rel.inputs[0])
-    rel.inputs[1].default_value = tuple(float(c) for c in view.eye)
-    sep = t.nodes.new("ShaderNodeSeparateXYZ")
-    t.links.new(rel.outputs[0], sep.inputs[0])
-    to_canvas = math_("DIVIDE", view.k / apothem, sep.outputs["Y"])                 # pixels per unit there, in half widths
-    qx = math_("SUBTRACT", math_("MULTIPLY", sep.outputs["X"], to_canvas), (px - view.centre) / apothem)
-    qz = math_("SUBTRACT", math_("MULTIPLY", sep.outputs["Z"], to_canvas), (view.horizon - py) / apothem)
-    half, rest = math_("MULTIPLY", qx, 0.5), math_("MULTIPLY", qz, math.sqrt(0.75))
-    total = None
-    for d in (qx, math_("ADD", half, rest), math_("SUBTRACT", rest, half)):
-        p = math_("POWER", math_("ABSOLUTE", d), power)
-        total = p if total is None else math_("ADD", total, p)
-    inside = math_("LESS_THAN", total, 1.0)
-    clear = t.nodes.new("ShaderNodeBsdfTransparent")
-    mix = t.nodes.new("ShaderNodeMixShader")
-    t.links.new(inside, mix.inputs[0])
-    t.links.new(clear.outputs[0], mix.inputs[1])
-    t.links.new(src, mix.inputs[2])
-    t.links.new(mix.outputs[0], out.inputs["Surface"])
-    m.cycles.emission_sampling = "NONE"
-    return m
-
-
 def _window_materials(g):
     """The windows' two materials (made once): the frame's honey gold, a soft wax that lets light in a little way,
     and the violet of the plate, which glows faintly in its own colour so that it is one even night whatever the sun
@@ -325,13 +249,13 @@ def _window(coll, name, view, px, py, apothem, d_rim, d_plate, g):
     gold, night = _window_materials(g)
     k = view.k
     c = view.point(px, py, d_rim)
-    line = _outline(apothem * d_rim / k)
+    line = shading.cell_outline(apothem * d_rim / k, power=CORNER)
     r = g("frame_width", 0.085) * apothem * d_rim / k
     path = np.stack([c[0] + line[:, 0], np.full(len(line), c[1]), c[2] + line[:, 1]], 1)
-    frame_ob = _hoop(path, r * 0.8, r).to_object(f"{name}.frame", coll, None, gold)
+    frame_ob = kit.hoop(path, r * 0.8, r).to_object(f"{name}.frame", coll, None, gold)
     frame_ob.visible_shadow = False                # a frame, not a hood: it throws no shadow across the picture
     cp = view.point(px, py, d_plate)
-    edge = _outline(apothem * 1.03 * d_plate / k, 120)
+    edge = shading.cell_outline(apothem * 1.03 * d_plate / k, 120, CORNER)
 
     def fn(u, v):
         i = np.minimum((v * 120).astype(int), 119)
@@ -348,160 +272,30 @@ def _window(coll, name, view, px, py, apothem, d_rim, d_plate, g):
     return frame_ob
 
 
-def _borage(coll, name, seed, ultraviolet, height, facing, scale):
-    """One blue borage flower on its stalk, as flora.make_hero would name its parts: the kit's hero borage is a
-    whole spray of stars, each as large as the next, and a page that shows "a borage flower" twice needs one.
-    The kit's own star (flora.borage_star, twice its drawn size, as on the kit's plants) hangs at (0, 0, height)
-    looking along `facing`; its bristly stalk comes up behind it, crooks over and holds it from the back, with two
-    buds beside it. ultraviolet: the same flower as a bee sees it. Objects '<name>' (root, `scale` times life size),
-    '<name>.flower', '<name>.green', '<name>.bristles' and the empty '<name>.head' at the star's centre."""
-    rng = np.random.default_rng([seed, 505])
-    K = 2.0
-    at, face = np.array([0.0, 0.0, float(height)]), unit(facing)
-    top = at + [1.2, 5.6, 7.4]
-    main = kit.polyline(np.array([[rng.normal() * 3.0, 11.0, 0.0], [2.5, 9.0, height * 0.55], top + [0.6, 1.2, -7.0], top]), 30)
-    green = [flora.paint(kit.tube(main, np.linspace(1.5, 0.75, len(main)), 8), kit.lin3("#6f9148"))]
-    crook = kit.polyline(np.array([top, top + [-0.7, -2.6, 1.3], at - face * 3.2 + [0.0, 0.0, 3.4], at - face * 0.9]), 16)
-    green.append(flora.paint(kit.tube(crook, np.linspace(0.75, 0.42, len(crook)), 7), kit.lin3("#7c8a4c")))
-    fl, sep = flora.borage_star(rng, 3.1, 0, ultraviolet)
-    Mf = kit.frame(at, kit.basis_from(face) @ kit.rot("z", rng.uniform(0, 72)) * K)
-    flowers = [fl.transformed(Mf)]
-    green.append(sep.transformed(Mf))
-    for sx, size in ((1.0, 1.0), (-1.0, 0.8)):                                      # a bud either side, on its own short stalk
-        hang = unit(np.array([sx * 0.82, 0.25, -0.48]) + rng.normal(size=3) * 0.06)
-        end = top + [0.0, 0.0, -0.4] + hang * rng.uniform(8.5, 10.5)
-        green.append(flora.paint(kit.tube(kit.polyline(np.array([top, (top + end) / 2 + [0.0, 0.0, 1.6], end]), 8), 0.36, 5),
-                                 kit.lin3("#7c8a4c")))
-        bud, bsep = flora.borage_bud(rng, size)
-        Mb = kit.frame(end, kit.basis_from(-hang) * K)
-        bud = flora.glowing(bud, bud.attrs["col"][:, :3], 0.0)
-        flowers.append(flora.dusk(bud.transformed(Mb)) if ultraviolet else bud.transformed(Mb))
-        green.append(bsep.transformed(Mb))
-    fl, green = Geo.merge(flowers), Geo.merge(green)
-    root = kit.empty(name, coll, matrix=kit.frame((0.0, 0.0, 0.0), np.eye(3) * scale))
-    if ultraviolet:
-        fl.to_object(f"{name}.flower", coll, root, flora.mat_ultraviolet())
-        green = flora.dusk(green)
-    else:
-        flora.paint(fl, fl.attrs["col"][:, :3]).to_object(f"{name}.flower", coll, root, flora.shared_material("petal"))
-    green.to_object(f"{name}.green", coll, root, flora.shared_material("leafy"))
-    n = int(green.area() * 1.6)
-    pts, nrm, _ = kit.sample_surface(green, n, rng)
-    tint = np.tile(np.array([0.55, 0.5, 0.8, 1.0] if ultraviolet else [0.82, 0.86, 0.74, 1.0]), (n, 1))
-    kit.hair_object(f"{name}.bristles", pts, nrm, rng.uniform(0.8, 2.0, n), rng, coll, root,
-                    kit.mat_fuzz(f"{name}.bristle", rough=0.3), points=3, root_radius=0.05, tip_radius=0.012, jitter=0.35,
-                    curve_attrs={"root_col": tint, "tip_col": np.ones((n, 4)) * ([0.8, 0.75, 1.0, 1.0] if ultraviolet else 1.0)})
-    kit.empty(f"{name}.head", coll, root, kit.frame(at, kit.basis_from(face)))
-    return root
-
-
 # The stripes of each secret picture. lines: where they run across a petal, from -1 at one edge through 0 at its
 # midrib to 1 at the other, and `width` their half width in the same measure; spokes: for a flower of many narrow
 # florets, the number of evenly spaced lines round the flower instead, each made of the whole florets that lie
 # along it (`width` is then half a line's width in degrees). sharp: how square a line's edge is (2 a soft bell, 8 a
 # band): a petal that glows stays white wherever any of the glow is left, so only the part of a line that is fully
 # dark shows, and a narrow ray needs a band. run: where along the flower's radius the lines begin and end (0 the
-# centre, 1 the tips): from the dark ring of the bullseye to a little past half way out.
+# centre, 1 the tips): from the dark ring of the bullseye to a little past half way out. The colour is the kit's
+# flora.UV_GUIDE, darker than its ring.
 GUIDES = {
     "dandelion": dict(spokes=16, width=5.5, run=(0.40, 0.82)),
     "borage": dict(lines=(-0.5, 0.0, 0.5), width=0.15, run=(0.33, 0.74)),
     "marigold": dict(lines=(0.0,), width=0.5, sharp=8.0, run=(0.42, 0.82)),
 }
-GUIDE_COLOUR = "#27107c"      # a darker violet than the kit's ring: it must hold against petals that glow
-
-
-def _joined(n, edges):
-    """For each of n vertices, the lowest index among the vertices it is joined to through `edges` (E, 2): a label
-    that is the same within a petal and differs between petals."""
-    label = np.arange(n)
-    while True:
-        new = label.copy()
-        np.minimum.at(new, edges[:, 0], label[edges[:, 1]])
-        np.minimum.at(new, edges[:, 1], label[edges[:, 0]])
-        new = np.minimum(new, new[new])
-        if np.array_equal(new, label):
-            return label
-        label = new
-
-
-def _nectar_guides(flower, head, lines=(), spokes=0, width=0.2, sharp=2.0, run=(0.4, 0.78), colour=GUIDE_COLOUR,
-                   strength=1.0, glow=0.02):
-    """Draw nectar guides on a built bee's-eye flower (flora's ultraviolet): dark violet stripes down every petal or
-    ray, running in to the bullseye, as a child must see them on the printed page. The kit's own are a mid violet
-    that the flower's glow washes out. Nothing of the flower's shape changes: only the mesh's 'col' and 'glow'
-    are painted again, so it stays its twin's double.
-
-    flower: the '<name>.flower' object; head: its '<name>.head' empty (the flower's centre and facing, in the same
-    parent's frame). The mesh is taken apart into its joined pieces; a piece that reaches outward from the centre
-    over a quarter of the flower's radius is a petal or ray (the disc, the styles and the buds are left alone). Each
-    is measured along itself and across (-1 edge, 0 midrib, 1 edge), and the stripes are laid at `lines` across it,
-    `width` wide, or, with `spokes`, on the whole florets that lie along that many lines round the flower. sharp, run,
-    colour: see GUIDES; strength: how much of the colour; glow: how much a stripe still glows. Returns how many
-    petals were striped."""
-    bpy.context.view_layer.update()
-    me = flower.data
-    n = len(me.vertices)
-    co, col, lit = np.empty(n * 3, np.float32), np.empty(n * 4, np.float32), np.empty(n, np.float32)
-    me.vertices.foreach_get("co", co)
-    me.attributes["col"].data.foreach_get("color", col)
-    me.attributes["glow"].data.foreach_get("value", lit)
-    edges = np.empty(len(me.edges) * 2, np.int32)
-    me.edges.foreach_get("vertices", edges)
-    col = col.reshape(-1, 4)
-    p = apply(np.linalg.inv(np.array(head.matrix_local, np.float64)), co.reshape(-1, 3).astype(np.float64))
-    rad = np.hypot(p[:, 0], p[:, 1])
-    label = _joined(n, edges.reshape(-1, 2).astype(np.int64))
-    order = np.argsort(label, kind="stable")
-    cuts = np.flatnonzero(np.diff(label[order])) + 1
-    pieces = [i for i in np.split(order, cuts)]
-    reach = max((rad[i].max() for i in pieces if rad[i].min() < 0.5 * rad[i].max()), default=0.0)
-    petals = [i for i in pieces if rad[i].max() - rad[i].min() > 0.25 * reach and rad[i].min() < 0.6 * reach
-              and rad[i].max() <= reach * 1.001]
-    dark = np.asarray(kit.lin3(colour), np.float32)
-    done = 0
-    for i in petals:
-        q, r = p[i, :2], rad[i]
-        lo, hi = np.quantile(r, 0.3), np.quantile(r, 0.7)
-        d = unit(q[r >= hi].mean(0) - q[r <= lo].mean(0))                           # the way the petal runs
-        along, off = q @ d, q @ np.array([-d[1], d[0]])
-        off = off - 0.5 * (off.max() + off.min())
-        bins = np.minimum(((along - along.min()) / max(float(np.ptp(along)), 1e-9) * 12).astype(int), 11)
-        half = np.zeros(12)
-        np.maximum.at(half, bins, np.abs(off))
-        half = np.maximum(np.maximum(half, np.roll(half, 1)), np.roll(half, -1))    # a petal's width there, smoothed
-        across = off / np.maximum(half[bins], 1e-9)
-        if spokes:
-            turn = math.atan2(d[1], d[0]) * spokes / (2.0 * math.pi)
-            away = abs(turn - round(turn)) * 360.0 / spokes                         # degrees from the nearest line
-            mark = np.full(len(i), math.exp(-(away / width) ** 4))
-        else:
-            mark = np.zeros(len(i))
-            for at in lines:
-                mark = np.maximum(mark, np.exp(-(np.abs(across - at) / width) ** sharp))
-        rho = r / reach
-        m = (mark * smoothstep(run[0] - 0.05, run[0] + 0.03, rho) * smoothstep(run[1] + 0.07, run[1] - 0.07, rho)
-             * strength).astype(np.float32)
-        col[i, :3] = col[i, :3] * (1.0 - m[:, None]) + dark * m[:, None]
-        lit[i] = lit[i] * (1.0 - m) + glow * m
-        done += 1
-    me.attributes["col"].data.foreach_set("color", col.ravel())
-    me.attributes["glow"].data.foreach_set("value", lit)
-    me.update()
-    return done
-
-
 def _flower(coll, view, name, spec, at, d, ultraviolet):
-    """One of a pair: flora.make_hero's flower (or _borage) of spec's kind, seed, height, turn and facing, at its true size as it
-    would stand k / ppu from the camera with its centre on canvas pixel `at`, built on that line of sight at the
-    distance d instead, smaller in proportion (see the module docstring). Returns (root, its scale)."""
-    s = d * spec["ppu"] / view.k
-    if spec["kind"] == "borage":
-        root = _borage(coll, name, spec["seed"], ultraviolet, spec["height"], spec["facing"], s)
-    else:
-        root = flora.make_hero(spec["kind"], coll, seed=spec["seed"], name=name, ultraviolet=ultraviolet,
-                               facing=spec["facing"], height=spec["height"], yaw=spec["yaw"], scale=s)
+    """One of a pair: flora.make_hero's flower of spec's kind, seed, stars, height, turn and facing, at its true size
+    as it would stand k / ppu from the camera with its centre on canvas pixel `at`, built on that line of sight at
+    the distance d instead, smaller in proportion (frame.Level.stand_in; see the module docstring). Returns (root,
+    its scale)."""
+    p, s = view.stand_in(at[0], at[1], spec["ppu"], d)
+    root = flora.make_hero(spec["kind"], coll, seed=spec["seed"], name=name, ultraviolet=ultraviolet,
+                           facing=spec["facing"], height=spec["height"], yaw=spec["yaw"], scale=s,
+                           stars=spec.get("stars"))
     head = _world(bpy.data.objects[f"{name}.head"])
-    root.location = tuple(np.array(root.location) + view.point(at[0], at[1], d) - head)
+    root.location = tuple(np.array(root.location) + p - head)
     return root, s
 
 
@@ -516,13 +310,13 @@ def _pair(coll, view, spec, d, g):
     fl.data.materials[0] = fl.data.materials[0].copy()
     fl.data.materials[0].name = f"seen.{kind}.petal"
     shading.rescale_materials([fl], s)
-    STATS[f"{kind} stripes"] = _nectar_guides(bpy.data.objects[f"secret.{kind}.flower"], bpy.data.objects[f"secret.{kind}.head"],
-                                              **GUIDES[kind])
+    STATS[f"{kind} stripes"] = flora.nectar_guides(bpy.data.objects[f"secret.{kind}.flower"],
+                                                   bpy.data.objects[f"secret.{kind}.head"], **GUIDES[kind])
     wx, wy = spec["window"]
     for ob in [twin, *twin.children_recursive]:
         if ob.type in {"MESH", "CURVES"}:
             for i, m in enumerate(ob.data.materials):
-                ob.data.materials[i] = _seen_through(m, f"{ob.name}.window", view, wx, wy, APOTHEM)
+                ob.data.materials[i] = shading.seen_through(m, f"{ob.name}.window", view, wx, wy, APOTHEM, CORNER)
     glow = bpy.data.materials[f"secret.{kind}.flower.window"]
     for n in glow.node_tree.nodes:
         if n.type == "MATH" and n.operation == "MULTIPLY" and n.outputs[0].links and \
@@ -616,10 +410,8 @@ def build(params):
     blur = g("blur", 24.0)                                                          # pixels of softness for what is far
     if only in ("", "bees"):
         focus_m = focus or d_c
-        d_true = view.depth(g("marigold_ppu", 86.0))
-        d_m = focus_m / (1.0 - g("marigold_blur", 2.2) / blur)
-        s_m = d_m / d_true
-        at = view.point(g("marigold_x", 410.0), g("marigold_y", 757.0), d_m)
+        d_m = view.depth_at_blur(focus_m, blur, g("marigold_blur", 2.2))
+        at, s_m = view.stand_in(g("marigold_x", 410.0), g("marigold_y", 757.0), g("marigold_ppu", 86.0), d_m)
         m_pose = dict(yaw=g("m_yaw", 50.0), pitch=g("m_pitch", 13.0), roll=g("m_roll", -4.0),
                       head_turn=g("m_head_turn", -22.0), head_nod=g("m_head_nod", 2.0), head_tilt=g("m_head_tilt", 5.0),
                       wing_raise=g("m_wing_raise", 46.0), wing_sweep=g("m_wing_sweep", 24.0), wing_twist=g("m_wing_twist", -40.0),
@@ -645,8 +437,8 @@ def build(params):
         wings = [bpy.data.objects[f"Marigold.wing.{k}.{sd}"] for k in ("fore", "hind") for sd in ("L", "R")]
         _key.update({"Marigold's face": m_corneas, "Marigold's frayed wings": wings,
                      "Marigold's antennae": bpy.data.objects["Marigold.antennae"]})
-        STATS["auntie"] = dict(true_depth=round(d_true, 2), built_at=round(d_m, 2), scale=round(s_m, 3),
-                                 face=view.pixel(m_face)[0].round().tolist())
+        STATS["auntie"] = dict(true_depth=round(view.depth(g("marigold_ppu", 86.0)), 2), built_at=round(d_m, 2),
+                               scale=round(s_m, 3), face=view.pixel(m_face)[0].round().tolist())
     _mem(g, "Marigold")
 
     # ---- the garden behind: lawn back to the lavender bed (behind the left page) and the hedge; sky above them
@@ -670,7 +462,7 @@ def build(params):
 
     # ---- the flowers, each beside its secret picture, a little beyond the plane the lens is sharp on
     if only in ("", "flowers"):
-        d_f = focus / (1.0 - g("flower_blur", 2.0) / blur)
+        d_f = view.depth_at_blur(focus, blur, g("flower_blur", 2.0))
         for i, spec in enumerate(PAIRS):
             spec = {**spec, **{k: g(f"{spec['kind']}_{k}", spec[k]) for k in ("ppu", "height", "front", "back")}}
             d_i = d_f * (1.0 + 0.012 * (len(PAIRS) - 1 - i))                        # the higher on the page, the farther
@@ -681,7 +473,7 @@ def build(params):
     _mem(g, "the flowers")
 
     # ---- the lens: sharp on Clover's eyes, open just far enough that the far garden is `blur` pixels soft
-    kit.depth_of_field(cam, focus, blur * focus / (2.0 * view.k))
+    kit.depth_of_field(cam, focus, view.lens_radius(focus, blur))
     STATS["focus"] = round(focus, 2)
     print("stage:", STATS, flush=True)
     _mem(g, "the build")
