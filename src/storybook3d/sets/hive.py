@@ -15,11 +15,13 @@ thins to a rounded, irregular lobe of fresh wax. What is IN the cells is instanc
 
 Cell states (STATES): empty, egg, larva, pollen, nectar, honey, capped_honey, capped_brood, construction. A state map
 is any function (x, z) -> integer array; state_map() builds one from regions with ragged, seeded borders, and
-natural_map() is the classic arrangement (honey arched over the brood nest with pollen between).
+natural_map() is the classic arrangement (honey arched over the brood nest with pollen between), stores_map() a sheet
+given mostly to stores, laying_map() the brood comb round a queen laying.
 
 Mesh attributes for the wax shader: 'age' (0 new pale cream .. 1 old deep gold), 'deep' (0 rim .. 1 floor), 'rnd'.
 Objects of note, by name: '<name>' (the sheet's root empty), '<name>.comb' (the mesh), '<name>.<state>.front' and
-'.back' (the instancers), '<name>.attachment' (the wax where it meets the ceiling); for a hollow '<name>.wood', the sheets
+'.back' (the instancers), '<name>.attachment' (the wax where it meets the ceiling; wax_join makes '<name>.join', a
+lumpier one for a sheet seen close); for a hollow '<name>.wood' (soften_wood blurs its zone borders), the sheets
 '<name>.comb.0' ... counted from the viewer. The collection '<name>.combs' holds every comb mesh of a hollow (for
 light linking). Sheet.frame() gives the matrix that stands a bee on a face; Sheet.point() a point on it.
 
@@ -148,6 +150,41 @@ def natural_map(width, height, seed=0, brood=(0.0, -0.58, 0.30, 0.26), pollen=5.
         (nest(1.0), {"egg": 0.8, "empty": 0.2}),
         (nest(0.78), {"larva": 0.92, "empty": 0.08}),
         (nest(0.48), {"capped_brood": 0.94, "larva": 0.06}),
+    ], default="empty", seed=seed)
+
+
+def stores_map(xc, width, length, seed=0, capped=6.0, brood=(-0.6, 0.4, 0.2), pollen=7.0, nectar=8.0):
+    """A sheet given mostly to stores, in units of the sheet's own x and z (top edge at z = 0), centred on x = xc:
+    honey and some nectar, pale capped honey under the ceiling (`capped` units deep), and a small brood nest with
+    pollen arched over it, `pollen` units thick, and nectar over that, `nectar` more. brood = (centre z as a share
+    of `length`, half width as a share of `width`, half height as a share of `length`)."""
+    cz, rx, rz = brood[0] * length, brood[1] * width, brood[2] * length
+    nest = lambda k: ellipse(xc, cz, rx * k, rz * k)
+    return state_map([
+        (band(-1e6, 1e6), {"honey": 0.8, "nectar": 0.2}),
+        (band(-capped, 1e6), {"capped_honey": 0.95, "honey": 0.05}, 2.4),
+        (band(-1e6, cz - rz * 0.3), {"empty": 0.5, "nectar": 0.3, "pollen": 0.2}),
+        (arch(xc, cz, rx, rz, pollen + nectar), {"nectar": 0.75, "honey": 0.15, "empty": 0.1}),
+        (arch(xc, cz, rx, rz, pollen), {"pollen": 0.92, "empty": 0.08}),
+        (nest(1.0), {"egg": 0.6, "larva": 0.2, "empty": 0.2}),
+        (nest(0.8), {"larva": 0.92, "empty": 0.08}),
+        (nest(0.5), {"capped_brood": 0.94, "larva": 0.06}),
+    ], default="empty", seed=seed)
+
+
+def laying_map(tail, mid, seed=0, nest=(15.0, 11.5), eggs=(7.0, 6.0), empty=1.7, stores=15.5, capped=5.2):
+    """The brood comb round a queen laying, in units of the sheet's own x and z (top edge at z = 0): the cell under
+    the end of her abdomen (`tail`, (x, z)) is empty (`empty` units round it), the cells round it hold new eggs
+    (an ellipse of half axes `eggs`), then young larvae round her middle (`mid`, (x, z); half axes `nest`), then
+    capped brood; capped honey under the ceiling (`capped` units deep), and stores (pollen, honey, nectar) from
+    `stores` units on the -x side of her middle."""
+    return state_map([
+        (band(-1e6, 1e6), {"capped_brood": 0.8, "larva": 0.15, "empty": 0.05}),
+        (box(-1e6, mid[0] - stores, -1e6, 1e6), {"pollen": 0.55, "honey": 0.3, "nectar": 0.15}, 1.2),
+        (band(-capped, 1e6), {"capped_honey": 0.9, "honey": 0.1}, 0.8),
+        (ellipse(mid[0], mid[1], *nest), {"larva": 0.78, "egg": 0.14, "empty": 0.08}, 1.0),
+        (ellipse(tail[0], tail[1], *eggs), {"egg": 0.72, "empty": 0.28}, 0.8),
+        (ellipse(tail[0], tail[1], empty, empty), "empty", 0.0),
     ], default="empty", seed=seed)
 
 
@@ -320,6 +357,7 @@ def mat_wood(name="hive.wood"):
     bark = N.ramp(fibre, [(0.28, lin("#2b2119")), (0.5, lin("#5a4636")), (0.72, lin("#8a7663"))])
     is_cut = N.smooth(zone, 0.4, 0.6)
     is_bark = N.smooth(zone, 1.4, 1.6)
+    is_cut.node.label, is_bark.node.label = "hive.zone.cut", "hive.zone.bark"     # for soften_wood
     col = N.mix(is_bark, N.mix(is_cut, wall, cut), bark)
     cutness = N.math("MULTIPLY", is_cut, N.math("SUBTRACT", 1.0, is_bark))
     rough = N.math("ADD", 0.62, N.math("MULTIPLY", cutness, 0.3))
@@ -327,6 +365,21 @@ def mat_wood(name="hive.wood"):
     N.set(p, "Normal", N.bump(fibre, N.math("SUBTRACT", 1.0, N.math("MULTIPLY", cutness, 0.97)), 2.0))
     N.output(p)
     return m
+
+
+def soften_wood(material, spread=0.3):
+    """Widen the borders between the zones of a mat_wood material (the hollow's wall, the cut face, the bark) by
+    `spread` either side. The zone is a number on each vertex and the shader switches over 0.2 of it, which draws
+    the meshing grid as a row of teeth along the edge of a cut seen close; a wider range makes that edge a soft
+    band. Refuses a material without mat_wood's two zone switches."""
+    nodes = material.node_tree.nodes if material.node_tree else []
+    zones = [next((n for n in nodes if n.bl_idname == "ShaderNodeMapRange" and n.label == label), None)
+             for label in ("hive.zone.cut", "hive.zone.bark")]
+    if None in zones:
+        raise ValueError(f"soften_wood: {material.name} is not a mat_wood material")
+    for n in zones:
+        lo, hi = n.inputs["From Min"].default_value, n.inputs["From Max"].default_value
+        n.inputs["From Min"].default_value, n.inputs["From Max"].default_value = lo - spread, hi + spread
 
 
 # ------------------------------------------------------------------------------------------------- cell contents
@@ -793,6 +846,23 @@ def _attachment(name, collection, root, mats, built, CX, CZ, warp, depth, seed):
     g.with_attr("age", 0.55 + 0.3 * vnoise(g.verts[:, 0], g.verts[:, 2], [seed, 13], 9.0))
     g.with_attr("deep", 0.0).with_attr("rnd", 0.5)
     return g.to_object(f"{name}.attachment", collection, root, mats["wax"])
+
+
+def wax_join(sheet, x0, x1, top, seed=0, collection=None, name=None):
+    """Where a comb seen close meets the wood, in place of the attachment's even bead (which reads as a pipe at that
+    size): a band of wax along the sheet's top edge from x0 to x1 (the sheet's own x), flush with the ceiling at
+    `top` units over the sheet's top edge and uneven below, where it runs down over the first cells in lumps,
+    thinning toward its ends. In the sheet's wax material, under its root; named '<sheet>.join' unless `name`."""
+    x = np.linspace(x0, x1, int((x1 - x0) / 0.45) + 2)
+    lumps = (0.55 * vnoise(x, 0.0 * x, [seed, 1], 6.5, 2) + 0.3 * vnoise(x, 0.0 * x, [seed, 2], 2.3, 2)
+             + 0.15 * vnoise(x, 0.0 * x, [seed, 3], 0.9, 1))
+    half = 0.75 + 1.9 * np.clip((lumps - 0.3) / 0.4, 0.0, 1.0) ** 1.5                   # its half height
+    half = half * (0.4 + 0.6 * smoothstep(0.0, 5.0, np.minimum(x - x0, x1 - x)))
+    deep = sheet.top.max() * (1.05 + 0.1 * vnoise(x, 0.0 * x, [seed, 4], 3.0, 2)) + 0.3
+    geo = kit.tube(np.stack([x, 0.0 * x, top - half], 1), np.stack([deep, half], 1), sides=16, ref=(0.0, 1.0, 0.0))
+    geo.with_attr("age", 0.5 + 0.4 * vnoise(geo.verts[:, 0], geo.verts[:, 2], [seed, 5], 5.0))
+    geo.with_attr("deep", 0.0).with_attr("rnd", 0.5)
+    return geo.to_object(name or f"{sheet.name}.join", collection, sheet.root, sheet.comb.data.materials[0])
 
 
 def ceiling(name="ceiling", collection=None, size=(160.0, 80.0), z=0.4, seed=0, parent=None, prefix="hive"):

@@ -1,5 +1,5 @@
 """sets.hive: the comb face as a raster (Face), the thinned wax (thinned on small arrays, thin_sheet on a built
-sheet), a sheet's contents on one face only."""
+sheet), a sheet's contents on one face only, the state maps stores_map and laying_map, soften_wood, wax_join."""
 import unittest
 
 import bpy
@@ -134,6 +134,65 @@ class FaceRaster(unittest.TestCase):
         np.testing.assert_allclose(g.flat([0.0], [-5.0])[0, 1], g.rim)
         with self.assertRaises(ValueError):
             hive.Face(self.sheet, face=0)
+
+
+
+def shares(states, names):
+    """The share of a state array in the named states."""
+    return float(np.isin(states, [hive.S[n] for n in names]).mean())
+
+
+def disc(cx, cz, r, n=400, seed=0):
+    """n points evenly over a disc."""
+    rng = np.random.default_rng([seed, 5])
+    a, rho = rng.uniform(0.0, 2 * np.pi, n), r * np.sqrt(rng.random(n))
+    return cx + rho * np.cos(a), cz + rho * np.sin(a)
+
+
+class StateMaps(unittest.TestCase):
+    def test_laying_map(self):
+        tail, mid = (6.0, -20.0), (0.0, -18.0)
+        m = hive.laying_map(tail, mid, seed=5)
+        self.assertEqual(m(np.array([6.0, 6.3]), np.array([-20.0, -20.4])).tolist(), [hive.S["empty"]] * 2)
+        a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+        ring = m(6.0 + 4.0 * np.cos(a), -20.0 + 3.5 * np.sin(a))                     # inside the eggs, past the cell
+        self.assertGreater(shares(ring, ["egg"]), 0.5)
+        self.assertGreater(shares(m(*disc(-9.0, -18.0, 2.0)), ["larva"]), 0.6)        # in the nest, past the eggs
+        self.assertGreater(shares(m(*disc(0.0, -50.0, 3.0)), ["capped_brood"]), 0.6)  # round the nest
+        self.assertGreater(shares(m(*disc(-30.0, -30.0, 3.0)), ["pollen", "honey", "nectar"]), 0.9)
+        self.assertGreater(shares(m(np.linspace(10, 40, 30), np.full(30, -1.0)), ["capped_honey"]), 0.7)
+
+    def test_stores_map(self):
+        m = hive.stores_map(10.0, 100.0, 80.0, seed=3, capped=8.0, brood=(-0.6, 0.3, 0.2))
+        self.assertGreater(shares(m(np.linspace(-30, 50, 40), np.full(40, -2.0)), ["capped_honey"]), 0.8)
+        self.assertGreater(shares(m(*disc(10.0, -48.0, 3.0)), ["capped_brood"]), 0.8)          # the nest's middle
+        self.assertGreater(shares(m(*disc(10.0, -28.0, 1.5)), ["pollen", "empty"]), 0.9)       # the arch over it
+        self.assertGreater(shares(m(*disc(-35.0, -15.0, 3.0)), ["honey", "nectar", "capped_honey"]), 0.9)
+
+
+class Wood(unittest.TestCase):
+    def test_soften_wood_widens_both_zone_switches(self):
+        m = hive.mat_wood("soften-test.wood")
+        hive.soften_wood(m, 0.3)
+        got = sorted((round(n.inputs["From Min"].default_value, 5), round(n.inputs["From Max"].default_value, 5))
+                     for n in m.node_tree.nodes if n.label.startswith("hive.zone."))
+        self.assertEqual(got, [(0.1, 0.9), (1.1, 1.9)])
+        with self.assertRaises(ValueError):
+            hive.soften_wood(hive.mat_cap("soften-test.cap"))
+
+    def test_wax_join(self):
+        sheet = small_sheet("join-test")
+        ob = hive.wax_join(sheet, -8.0, 8.0, 2.5, seed=2)
+        self.assertEqual((ob.name, ob.parent, ob.data.materials[0]), ("join-test.join", sheet.root,
+                                                                       sheet.comb.data.materials[0]))
+        co = np.empty(len(ob.data.vertices) * 3, np.float32)
+        ob.data.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        self.assertLess(co[:, 2].max(), 2.5 + 0.5)
+        self.assertGreater(co[:, 0].min(), -8.0 - 4.0)
+        self.assertLess(co[:, 0].max(), 8.0 + 4.0)
+        self.assertEqual(sorted(a.name for a in ob.data.attributes if a.name in ("age", "deep", "rnd")),
+                         ["age", "deep", "rnd"])
 
 
 if __name__ == "__main__":
