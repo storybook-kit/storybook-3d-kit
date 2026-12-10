@@ -61,7 +61,8 @@ def bark_sliver(collection, view, cut, top, left_px, right_px, hole_px, arch_px,
     The object and its material (mat_bark) are named `name`. Returns (the object, the entrance as a dictionary like
     hive.Hollow.entrance for the tunnel's inner end, with 'mouth', 'normal' and 'hole' for the porch as well,
     on_bark) where on_bark(px, py) gives the point of the bark's shoulder under a canvas pixel and its outward
-    normal there (on_bark(*hole_px) is the entrance's mouth and normal)."""
+    normal there (on_bark(*hole_px) is the entrance's mouth and normal), and raises ValueError for a pixel with no
+    bark under it."""
     depth = cut - view.eye[1]
     column, rows = view.column, view.row
     x_left, x_jamb = column(left_px, depth), column(right_px, depth - 0.95 * bulge)
@@ -76,10 +77,14 @@ def bark_sliver(collection, view, cut, top, left_px, right_px, hole_px, arch_px,
         return (np.hypot((p[:, 0] - xc) / w, (p[:, 1] - cut) / bulge) - 1.0) * min(w, bulge)
 
     def under(px, py):
-        """The point of the smooth shoulder under a canvas pixel, and its outward normal there."""
+        """The point of the smooth shoulder under a canvas pixel, and its outward normal there. Raises ValueError for
+        a pixel with no bark under it."""
         d = np.linspace(depth - bulge - 4.0 * unit, depth, 600)
         pts = np.array([view.point(px, py, v) for v in d])
-        at = pts[int(np.argmax(shoulder(pts) < 0.0))]
+        inside = shoulder(pts) < 0.0
+        if not inside.any():
+            raise ValueError(f"bark_sliver: no bark under pixel ({px}, {py})")
+        at = pts[int(np.argmax(inside))]
         e = np.eye(3) * 0.05 * unit
         grad = np.array([float(shoulder((at + e[i])[None])[0] - shoulder((at - e[i])[None])[0]) for i in range(3)])
         return at, kit.unit(grad)

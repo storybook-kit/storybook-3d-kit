@@ -45,6 +45,12 @@ class Trunk(unittest.TestCase):
         np.testing.assert_array_equal(normal, e["normal"])
         self.assertAlmostEqual(float(np.linalg.norm(e["out"])), 1.0, places=6)
         self.assertLess(float(e["normal"][1]), 0.0)                    # the bark faces the camera
+        with self.assertRaises(ValueError):
+            self.on_bark(390.0, 100.0)                                 # the canvas's right edge: no bark there
+        with self.assertRaises(ValueError):
+            trunk.bark_sliver(bpy.context.scene.collection, self.view, 0.0, 8.0, left_px=40.0, right_px=120.0,
+                              hole_px=(390.0, 100.0), arch_px=(120.0, 60.0), bulge=10.0, hole=3.0, cell=1.5,
+                              name="trunk-test.nowhere")
 
     def test_guards(self):
         spots = [(60.0, 130.0, (0.6, 0.0, 0.8)), (95.0, 95.0, (-0.5, 0.0, 0.87))]
