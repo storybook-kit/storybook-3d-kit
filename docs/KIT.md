@@ -67,4 +67,5 @@ untracked `.heavy-queue` file holding the queue script's path), and otherwise ru
 `build(params)`, and optionally `SIZE`, `SAMPLES`, `WORDS`, `key_objects()` and `picture_problems(W, H)` (see
 `cli.py`). The record (`page.json`) holds the command that wrote it, the shot's repository-relative path, commit, a
 hash of every source file used, all settings (with the view transform, look and exposure the shot chose), the
-versions, the layout check with the shot's picture problems, and both image hashes; it holds no absolute paths.
+versions, the layout check with the shot's picture problems, the objects hidden from the render (`hidden`, empty
+unless a caller of `cli.render` hid some), and both image hashes; it holds no absolute paths.

@@ -171,6 +171,20 @@ class Functions(unittest.TestCase):
             self.assertTrue(again["verified"]["identical"] and again["verified"]["same_build"])
             self.assertEqual(again, json.loads(out.with_suffix(".json").read_text()))
 
+    def test_hide_and_verify_hides_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            hid, whole = Path(d) / "hid.png", Path(d) / "whole.png"
+            rec, plain = call(f"print(json.dumps([cli.render({SHOT!r}, {str(hid)!r}, threads=2, hide=['Clover']), "
+                              f"cli.render({SHOT!r}, {str(whole)!r}, threads=2)]))")
+            self.assertIn("Clover", rec["hidden"])
+            self.assertTrue(all(name.startswith("Clover") for name in rec["hidden"]))
+            self.assertEqual(plain["hidden"], [])
+            self.assertNotEqual(rec["png_sha256"], plain["png_sha256"])
+            self.assertNotEqual(rec["build_sha256"], plain["build_sha256"])    # the hash is of the scene rendered
+            p = run(BIN / "storybook3d", "verify", str(hid.with_suffix(".json")))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("IDENTICAL", p.stdout)
+
     def test_build_and_no_camera(self):
         report = call(f"r = cli.build({SHOT!r})\n"
                       "try:\n    cli.build('tests/shots/nocamera.py')\n"

@@ -35,7 +35,10 @@ render, build, verify and repeat are also functions of this module, for a comman
 shot (verify a record) and options, and returns the record or a report. main() is a thin argparse wrapper over them.
 The record names the command that wrote it ("cli", "storybook3d" unless the caller names its own) and holds the
 caller's own package beside storybook3d under "versions" when the caller adds it. build's report lists what each
-datablock contributes to the build's hash ("parts", from storybook3d.scenehash.scene_digest).
+datablock contributes to the build's hash ("parts", from storybook3d.scenehash.scene_digest). render(hide=[...])
+leaves out of the render every object whose name starts with one of the prefixes, for finding which part of a scene
+does something; the record names them under "hidden", verify hides them again, and tools/deliver.py refuses the
+page.
 
 A shot module defines build(params) and may define:
   SIZE = (3200, 1600)        canvas size in pixels (--width/--height override)
@@ -155,8 +158,8 @@ class CannotRun(Exception):
 
 
 class Built(NamedTuple):
-    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time, the deep hash and
-    each part's hash."""
+    """A shot built in an empty scene: its module, canvas, samples and parameters, the build time, the deep hash, each
+    part's hash and the names of the objects hidden from the render."""
     mod: object
     W: int
     H: int
@@ -165,11 +168,13 @@ class Built(NamedTuple):
     secs: float
     build_sha256: str
     parts: dict
+    hidden: list
 
 
-def _build(shot, width=None, height=None, samples=None, sets=()):
+def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
     """Build the shot in an empty scene, as render and build both do. A size or samples left None is the shot's own
-    (SIZE, SAMPLES); `sets` are "key=value" shot parameters."""
+    (SIZE, SAMPLES); `sets` are "key=value" shot parameters. Objects whose names start with a `hide` prefix are
+    hidden from the render before the build is hashed, so build_sha256 describes the scene that renders."""
     import bpy
 
     from . import scenehash
@@ -190,8 +195,13 @@ def _build(shot, width=None, height=None, samples=None, sets=()):
     t0 = time.monotonic()
     mod.build(params)
     build_secs = time.monotonic() - t0
+    if isinstance(hide, str):
+        raise TypeError("hide takes a list of name prefixes, not one string")
+    hidden = sorted(ob.name for ob in bpy.data.objects if ob.name.startswith(tuple(hide))) if hide else []
+    for name in hidden:
+        bpy.data.objects[name].hide_render = True
     build_sha256, parts = scenehash.scene_digest()
-    return Built(mod, W, H, samples, params, build_secs, build_sha256, parts)
+    return Built(mod, W, H, samples, params, build_secs, build_sha256, parts, hidden)
 
 
 def _layout(mod, W, H):
@@ -229,7 +239,7 @@ def _peak_mb():
 
 
 def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=None, adaptive_threshold=None,
-           threads=8, seed=0, denoise=True, sets=(), cli="storybook3d", versions=None):
+           threads=8, seed=0, denoise=True, sets=(), hide=(), cli="storybook3d", versions=None):
     """Build the shot in an empty scene, render it with Cycles on the CPU to the PNG `out`, write the record beside
     it as <out>.json, and return the record (a dict).
 
@@ -237,7 +247,9 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     scale renders at a fraction of that size, for previews; crop is [x, y, w, h] in full-size pixels; sets are
     "key=value" shot parameters, as --set takes them. Settings the shot makes in build() (view transform, look,
     exposure, bounces) stay as it made them: render sets only the ones below, which fix the pixels, after the
-    build, and the record keeps the view transform, look and exposure the shot left. `cli` names the command in the
+    build, and the record keeps the view transform, look and exposure the shot left. Every object whose name starts
+    with one of the `hide` prefixes is left out of the render, and the record lists the names under "hidden" (a
+    debugging aid: tools/deliver.py refuses such a page). `cli` names the command in the
     record, and `versions` ({package: version}) adds the caller's own packages to the record's versions. The layout
     and picture problems and the linked lamps are printed to stderr before the render starts, since a full-size
     render takes minutes. Raises CannotRun when the shot adds no camera, and ValueError when `versions` names a
@@ -249,7 +261,8 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     clash = sorted(set(versions or {}) & {"bpy", "bpy_build", "python", "numpy", "pillow", "storybook3d"})
     if clash:
         raise ValueError(f"versions adds the caller's packages; {', '.join(clash)} the record holds already")
-    mod, W, H, samples, params, build_secs, build_sha256, _ = _build(shot, width, height, samples, sets)
+    mod, W, H, samples, params, build_secs, build_sha256, _, hidden = _build(shot, width, height, samples, sets,
+                                                                             hide)
     threshold = adaptive_threshold or getattr(mod, "ADAPTIVE_THRESHOLD", 0.01)
     scene = bpy.context.scene
     if scene.camera is None:
@@ -319,6 +332,7 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
                      "pillow": __import__("PIL").__version__, "storybook3d": __version__, **(versions or {})},
         "layout": layout,
         "linked": linked,
+        "hidden": hidden,
         "seconds": {"build": round(build_secs, 1), "render": round(secs, 1)},
         "peak_rss_mb": _peak_mb(),
     }
@@ -351,7 +365,9 @@ def _in_new_process(stdout=None, **kw):
 def verify(record, out=None):
     """Render a record's shot again in a new process with the record's settings, add the outcome to the record under
     "verified", write the record back and return it. The second image goes to `out` (default a temporary folder),
-    with its own record beside it.
+    with its own record beside it. The objects the record hid are hidden again: their names, used as prefixes, hide
+    exactly the objects the first render's prefixes hid when the build is the same. A record without "hidden" was
+    written before render could hide anything, and hides nothing.
 
     The shot is looked for in the record's git repository, then under the current folder. Raises CannotRun when it
     is not found, when the source files no longer hash to the record's source_sha256 (the record names the commit
@@ -378,7 +394,8 @@ def verify(record, out=None):
                            crop=s.get("crop") or None, samples=s["samples"],
                            adaptive_threshold=s["adaptive_threshold"], threads=s["threads"], seed=s["seed"],
                            denoise=bool(s.get("denoiser")),
-                           sets=[f"{k}={v}" for k, v in src.get("shot_params", {}).items()])
+                           sets=[f"{k}={v}" for k, v in src.get("shot_params", {}).items()],
+                           hide=rec.get("hidden", []))
     if code != 0:
         raise CannotRun()                                           # the render has printed why
     again = json.loads(Path(str(out.with_suffix("")) + ".json").read_text())

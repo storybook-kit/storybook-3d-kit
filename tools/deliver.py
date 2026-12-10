@@ -2,29 +2,35 @@
 
     python tools/deliver.py --book <sample-books>/books/<book> --edition 3d PAGE-ID=<record.json> ... [--picks]
 
-Each record is the JSON that `storybook3d render` wrote beside a master PNG. A page is delivered only when:
+Each record is the JSON that `storybook3d render` (or a command built on it) wrote beside a master PNG. A page is
+delivered only when:
   the master PNG still hashes to the record's png_sha256;
   the record was verified byte-identical by `storybook3d verify` (its "verified" entry);
   its sources were committed when it was rendered (source.dirty is false);
   its record's "linked" list is present and empty: no lamp's light or shadow is linked to a collection (a record
     without the key was rendered before linking was recorded, and must be rendered again);
+  nothing was hidden from the render (render's hide, film3d's --hide): its record's "hidden" list is empty (a record
+    without the key was rendered before render could hide anything, and hid nothing);
   the picture is 2:1 and at least 3000 x 1500.
 The master is encoded with Pillow's WebP encoder (lossy, quality 92, method 6, no metadata), which must be Pillow
 13.0.0 with libwebp 1.6.0 so the bytes are reproducible, and must come out at most 4,000,000 bytes.
 
 The page is written as <PAGE-ID>_vN.webp with N one more than any version of that page in the folder or in the
 book repository's git history, and <PAGE-ID>_vN.json beside it records the source (repository, path, commit, source
-hash), the render settings, the versions, the verification and both hashes. Records are refused if they contain an
-absolute path. Older versions of the page are removed from the folder (git history keeps the ones committed).
-A page whose current version already has the same WebP bytes is left alone.
+hash), the command that rendered it, the render settings, the versions, the verification and both hashes. Records
+are refused if they contain an absolute path. Older versions of the page are removed from the folder (git history
+keeps the ones committed). A page whose current version already has the same WebP bytes is left alone.
 
 --picks writes picks.json, one entry per page in book order, once every page has a version, and with it the
 scene scripts the sample books' check wants (format scene-scripts/2, runtime python): toolchain.json from
 --release (the release.json that tools/release.py wrote), and <PAGE-ID>_vN.py beside each pick, which is the page's
-shot module under a # header giving the exact steps that reproduce its master from the public release. A script is
-written only when the shot rendered from nothing but itself and kit modules identical to the release wheel's, the
-shot file is in the release commit as it is now, and the master was rendered the way the header's command renders
-(full size, no crop, no --set, threads 8, seed 0, the shot's own SIZE, SAMPLES and ADAPTIVE_THRESHOLD, denoised).
+shot module under a # header giving the exact steps that reproduce its master from the public release, with the
+command its record names ("cli": storybook3d, or a command built on it such as film3d; storybook3d for a record from
+before the command was recorded). Every pick of an edition must name the same command, since toolchain.json gives
+one. A script is written only when the shot rendered from nothing but itself and kit modules identical to the
+release wheel's, the shot file is in the release commit as it is now, and the master was rendered the way the
+header's command renders (full size, no crop, no --set, threads 8, seed 0, the shot's own SIZE, SAMPLES and
+ADAPTIVE_THRESHOLD, denoised).
 Afterwards the book repository's `make verify` runs.
 """
 import ast
@@ -122,6 +128,10 @@ def deliver(pid, rec_path, art, repo, problems):
         problems.append(f"{where}: links lamps ({'; '.join(rec['linked'])}); across fresh processes linked lamps "
                         "gave two different pictures from one build, so a delivered page has none")
         return None
+    if rec.get("hidden"):
+        problems.append(f"{where}: hid {', '.join(rec['hidden'])} from the render; a delivered page shows the whole "
+                        "scene, so render it again without hiding")
+        return None
     w, h = rec["size"]
     if w < 3000 or h < 1500 or abs(w / h - 2) > 0.01:
         problems.append(f"{where}: {w} x {h}; a spread is 2:1, at least 3000 x 1500")
@@ -146,6 +156,7 @@ def deliver(pid, rec_path, art, repo, problems):
         "encoder": {"library": f"Pillow {PIL.__version__}", "libwebp": features.version("webp"),
                     "quality": QUALITY, "method": METHOD, "lossless": False},
         "master": {k: rec[k] for k in ("png_sha256", "pixels_sha256", "size")},
+        "cli": rec.get("cli", "storybook3d"),
         "source": rec["source"],
         "settings": rec["settings"],
         "versions": rec["versions"],
@@ -178,7 +189,7 @@ def shot_constants(text):
 def script_for(stem, rec, release, title, edition, problems):
     """The page's shot module under its reproduction header, or None (with a line in problems) when the master
     cannot be reproduced from the release by the header's command."""
-    src, s, v = rec["source"], rec["settings"], rec["versions"]
+    src, s, v, cli = rec["source"], rec["settings"], rec["versions"], rec.get("cli", "storybook3d")
     files, shot = src["files"], src["path"]
     bad = lambda msg: problems.append(f"{stem}.py: {msg}")
     if sources_sha256(files, ROOT) != src["source_sha256"]:
@@ -219,7 +230,7 @@ def script_for(stem, rec, release, title, edition, problems):
         "  python3.13 -m venv .venv",
         f"  .venv/bin/pip install --require-hashes -r {req}",
         f"  .venv/bin/pip install --no-deps ./{wheel}",
-        f"  .venv/bin/{release['command']} render {stem}.py --out {stem}.png {' '.join(RENDER_ARGS)}",
+        f"  .venv/bin/{cli} render {stem}.py --out {stem}.png {' '.join(RENDER_ARGS)}",
         f"The masters were made on {release['platform']} (Apple silicon) with Python {release['python']}. Cycles and its",
         "denoiser choose CPU kernels by instruction set, so another platform is not expected to give the same bytes.",
         f"That writes the lossless master ./{stem}.png, {W} x {H}, sha256 {rec['master']['png_sha256']},",
@@ -230,11 +241,12 @@ def script_for(stem, rec, release, title, edition, problems):
     return "".join(f"# {line}".rstrip() + "\n" for line in head) + text
 
 
-def toolchain(release):
+def toolchain(release, command):
+    """toolchain.json for an edition whose pages `command` renders from the release."""
     if release.get("dirty"):
         raise SystemExit("release.json was built from a dirty tree (a dry run); cut the release from a commit")
     return {"format": "scene-scripts/2", "runtime": "python", "kit": release["kit"], "version": release["version"],
-            "commit": release["commit"], "command": release["command"], "python": release["python"],
+            "commit": release["commit"], "command": command, "python": release["python"],
             "platform": release["platform"], "wheel": release["wheel"], "wheel_sha256": release["wheel_sha256"],
             "requirements": release["requirements"], "requirements_sha256": release["requirements_sha256"],
             "pins": release["pins"], "render_args": RENDER_ARGS}
@@ -277,16 +289,20 @@ def main():
             problems.append("--picks needs --release (the scene scripts name the release they reproduce from)")
         elif len(picks) == len(ids):
             release = json.loads(a.release.read_text())
-            tc = toolchain(release)
+            recs = {stem: json.loads((art / f"{stem}.json").read_text())
+                    for stem in (name.rsplit(".", 1)[0] for name in picks.values())}
+            commands = sorted({rec.get("cli", "storybook3d") for rec in recs.values()})
+            if len(commands) > 1:
+                problems.append(f"picks.json: the picks were rendered by {' and '.join(commands)}; an edition's "
+                                "toolchain.json gives one command")
+            tc = toolchain(release, commands[0])
             title = re.search(r"^# (.+)$", (book / "manuscript.md").read_text(), re.M).group(1).strip()
             scripts = {}
-            for pid, name in picks.items():
-                stem = name.rsplit(".", 1)[0]
-                text = script_for(stem, json.loads((art / f"{stem}.json").read_text()), release, title, a.edition,
-                                  problems)
+            for stem, rec in recs.items():
+                text = script_for(stem, rec, release, title, a.edition, problems)
                 if text is not None:
                     scripts[stem] = text
-            if len(scripts) == len(picks):
+            if len(scripts) == len(picks) and len(commands) == 1:
                 for stem, text in scripts.items():
                     (art / f"{stem}.py").write_text(text)
                 (art / "toolchain.json").write_text(json.dumps(tc, indent=2) + "\n")

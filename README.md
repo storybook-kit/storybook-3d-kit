@@ -89,10 +89,15 @@ a record) and the command's options as keyword arguments: `render(shot, out, ...
 returns the record, `build(shot, ...)` returns the report `storybook3d build` prints, `verify(record, out=None)`
 returns the record with its `verified` entry, and `repeat(shot, ...)` returns each different result with the runs
 that gave it. They raise `CannotRun` when they cannot do their work (no camera, a shot not found, changed sources, a
-run that failed); `main()` is a thin wrapper that prints and exits as the commands always have. `render` also takes
-`cli`, the command name the record gives (default `storybook3d`), and `versions`, the caller's own packages to record
-beside storybook3d. `build`'s report adds `parts`: what each datablock (`object:<name>`, `material:<name>`, ...)
-contributes to the build's sha256, so two builds can be compared part by part.
+run that failed); `main()` is a thin wrapper that prints and exits as the commands always have.
+
+- `render(..., cli="storybook3d", versions=None)`: the command name the record gives, and the caller's own packages
+  to record beside storybook3d.
+- `render(..., hide=[prefix, ...])` leaves out of the render every object whose name starts with a prefix, for
+  finding which part of a scene does something. The record lists the names as `hidden`, `verify` hides them again,
+  and `tools/deliver.py` refuses the page.
+- `build`'s report adds `parts`: what each datablock (`object:<name>`, `material:<name>`, ...) contributes to the
+  build's sha256, so two builds can be compared part by part.
 
 ## Shots
 
