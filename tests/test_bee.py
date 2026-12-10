@@ -1,7 +1,8 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
-(placed, stretched); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
-keep; and the court round her (swarm.court_layout and court_clear on numbers, swarm.court built)."""
+(placed, stretched); finding and adding to a built bee's parts (antenna_loop, pack_pellets); changing a built bee
+(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those keep; and the court round her
+(swarm.court_layout and court_clear on numbers, swarm.court built)."""
 import inspect
 import math
 import unittest
@@ -383,6 +384,85 @@ class Placing(unittest.TestCase):
         self.assertEqual(once["along"], 1.3)
         again = bee.stretched(bee.stretched(rig, 1.8), 1.3)              # from as built, as a second lengthen
         np.testing.assert_array_equal(again["matrix"], once["matrix"])
+
+
+class BuiltParts(unittest.TestCase):
+    """antenna_loop finds the loop make_bee built at her left tip; pack_pellets beds grains over the pellets
+    legs_geo made, one ball per hind leg, and builds nothing for a bee without them."""
+
+    def setUp(self):
+        import bpy
+        self.coll = bpy.data.collections.new("parts-test")
+        bpy.context.scene.collection.children.link(self.coll)
+
+    def tearDown(self):
+        import bpy
+        for ob in list(self.coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(self.coll)
+
+    @staticmethod
+    def world_verts(ob):
+        import bpy
+        bpy.context.view_layer.update()
+        co = np.empty(len(ob.data.vertices) * 3)
+        ob.data.vertices.foreach_get("co", co)
+        return bee.apply(np.array(ob.matrix_world), co.reshape(-1, 3))
+
+    def test_antenna_loop_lies_on_the_built_antenna(self):
+        import bpy
+        scale = 1.3
+        root = bee.make_bee(self.coll, "clover", {"preset": "stand", "curl_face": (1.0, -6.0, 2.0),
+                                                  "antenna_target": {"L": (2.0, -1.0, 2.5)}},
+                            lod=1, location=(0.4, 0.2, 0.0), heading=(1.0, 1.0, 0.0), scale=scale, name="LoopBee",
+                            design={"curl_radius": 0.3})
+        loop = bee.antenna_loop(root)
+        self.assertGreater(len(loop), 8)
+        np.testing.assert_array_equal(loop, bee.antenna_loop(bee.rig(root)))
+        tube = self.world_verts(bpy.data.objects[f"{root.name}.antennae"])
+        near = np.linalg.norm(loop[:, None, :] - tube[None, :, :], axis=2).min(1)
+        self.assertLess(near.max(), 0.15 * scale)                          # within the tube's girth of its surface
+        reach = np.linalg.norm(loop - loop.mean(0), axis=1).max()
+        self.assertLess(reach, 2.5 * 0.3 * scale)                          # one loop of about the radius, not the stem
+
+    def test_antenna_loop_is_empty_for_a_bee_that_does_not_curl(self):
+        root = bee.make_bee(self.coll, "worker", "stand", lod=2, name="NoLoopBee")
+        self.assertEqual(bee.antenna_loop(root).shape, (0, 3))
+
+    def test_pack_pellets_beds_grains_over_both_pellets(self):
+        import bpy
+        root = bee.make_bee(self.coll, "worker", "stand", pollen=0.6, pellets=1.0, lod=1, name="PelletBee")
+        pellets = self.world_verts(bpy.data.objects[f"{root.name}.pellets"])
+        ob = bee.pack_pellets(root, self.coll, 20, seed=1)
+        self.assertEqual(ob.name, f"{root.name}.pellets.grains")
+        self.assertIs(ob.parent, root)
+        self.assertEqual(ob.active_material.name, f"{root.name}.dust")
+        per = len(bee.kit.uv_sphere(1.0, 8, 5).verts)
+        self.assertEqual(len(ob.data.vertices), 2 * 20 * per)
+        grains = self.world_verts(ob).reshape(2, 20, per, 3).mean(2)       # each grain's centre, per ball
+        for ball, half in zip(grains, np.split(pellets, 2)):
+            c, r = half.mean(0), np.linalg.norm(half - half.mean(0), axis=1).max()
+            d = np.linalg.norm(ball - c, axis=1)
+            self.assertLess(d.max(), 1.05 * r)                             # on that ball's surface, not the other's
+            self.assertGreater(d.min(), 0.3 * r)
+
+    def test_pack_pellets_builds_nothing_without_pellets_or_grains(self):
+        bare = bee.make_bee(self.coll, "worker", "stand", lod=1, name="BareBee")
+        self.assertIsNone(bee.pack_pellets(bare, self.coll, 20))
+        laden = bee.make_bee(self.coll, "worker", "stand", pollen=0.6, lod=1, name="LadenBee")
+        self.assertIsNone(bee.pack_pellets(laden, self.coll, 0))
+
+    def test_pack_pellets_refuses_a_bee_without_her_dust(self):
+        import bpy
+        root = bee.make_bee(self.coll, "worker", "stand", pollen=0.6, lod=1, name="DustlessBee")
+        dust = bpy.data.materials[f"{root.name}.dust"]
+        dust.name = "parts-test.dust"
+        try:
+            with self.assertRaises(ValueError):
+                bee.pack_pellets(root, self.coll, 20)
+            self.assertIsNotNone(bee.pack_pellets(root, self.coll, 4, material=dust))
+        finally:
+            dust.name = f"{root.name}.dust"
 
 
 class ChangingBuilt(unittest.TestCase):

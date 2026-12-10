@@ -194,6 +194,15 @@ def mesh_points(ob):
 # ------------------------------------------------------------------------------------------------- primitives
 
 
+def fib_sphere(n):
+    """n directions spread evenly over the unit sphere (a Fibonacci spiral, pole to pole), as an (n, 3) array."""
+    i = np.arange(n) + 0.5
+    z = 1 - 2 * i / n
+    r = np.sqrt(1 - z * z)
+    a = i * math.pi * (3 - math.sqrt(5))
+    return np.stack([r * np.cos(a), r * np.sin(a), z], 1)
+
+
 def uv_sphere(radii=1.0, segments=24, rings=12):
     r = np.broadcast_to(np.asarray(radii, np.float64), (3,))
     th = np.linspace(0, np.pi, rings + 1)[1:-1]
