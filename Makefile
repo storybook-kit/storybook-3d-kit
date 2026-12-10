@@ -1,7 +1,7 @@
 # The checks CI runs (.github/workflows/ci.yml), so a green local run predicts a green CI run.
 # Needs the locked environment: uv sync --locked --no-default-groups
 PY ?= .venv/bin/python
-.PHONY: verify syntax test wheel
+.PHONY: verify syntax test wheel pages
 
 verify: syntax test wheel
 
@@ -18,3 +18,8 @@ test:
 # script pyproject.toml ships.
 wheel:
 	$(PY) tools/wheelcheck.py
+
+# Each delivered page still builds to the build_sha256 it was delivered with (books/honey/builds.json). Not part of
+# verify: a page's build takes about a minute and a gigabyte, so they go through tools/q, each in a new process.
+pages:
+	tools/q $(PY) tools/pages.py books/honey/builds.json

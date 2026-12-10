@@ -1,0 +1,18 @@
+{
+ "HONEY-cover": {
+  "shot": "honey_cover.py",
+  "build_sha256": "245bfd263bcae336d77fc2d9b5209f575c8060a8bcb82dc9ecd8e1500a909abf"
+ },
+ "HONEY-01": {
+  "shot": "honey_01.py",
+  "build_sha256": "2adf2abd303ac79b6300356918457f709a824a9dc3a6f5ab748688f0ae704f85"
+ },
+ "HONEY-02": {
+  "shot": "honey_02.py",
+  "build_sha256": "a800ef2099bfcf7ad9b25a5b841fb2fcb2da1d7a083b04f3bf21196e28f17e69"
+ },
+ "HONEY-07": {
+  "shot": "honey_07.py",
+  "build_sha256": "948b5db5d7cc129e0a853aae37a808a160a7fbd104da3441100b54adab2255d5"
+ }
+}
