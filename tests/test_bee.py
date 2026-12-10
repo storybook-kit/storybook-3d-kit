@@ -1,7 +1,7 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins; where a bee is placed
 (placed); changing a built bee (bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the order those
-keep; and the court round her (swarm.court)."""
+keep; and the court round her (swarm.court_layout and court_clear on numbers, swarm.court built)."""
 import math
 import unittest
 
@@ -487,22 +487,79 @@ class ChangingBuilt(unittest.TestCase):
         self.assertTrue(bare[0])
 
     def test_court_stands_round_a_lengthened_queen_and_keeps_her_clear(self):
-        import bpy
         from storybook3d.cast import swarm
         root = self.queen("ChangeCourtQueen")
         bee.lengthen(root, 1.2)
-        roots, clear = swarm.court(self.coll, root, seed=3, name="change-test.att", cell=0.12, fuzz_density=20.0)
-        self.assertEqual([r.name for r in roots], [f"change-test.att.{k}" for k in range(7)]
+        court = swarm.court(self.coll, root, seed=3, name="change-test.att", cell=0.12, fuzz_density=20.0)
+        self.assertEqual([r.name for r in court.roots], [f"change-test.att.{k}" for k in range(7)]
                          + ["change-test.att.feed.0", "change-test.att.feed.1"])
-        self.assertIsNotNone(bpy.data.objects.get("change-test.att.drop"))
-        info = bee.rig(root)
-        centre, n = info["location"], info["normal"]
-        for r in roots:                                            # all on her surface, none on top of her
-            p = bee.rig(r)["location"]
-            self.assertAlmostEqual(float((p - centre) @ n), 0.0, places=6)
-            self.assertGreater(float(np.linalg.norm(p - centre)), 3.0)
+        self.assertEqual(court.drop.name, "change-test.att.drop")
+        self.assertNotIn(court.drop, court.roots)
+        places = swarm.court_layout(bee.rig(root), seed=3, name="change-test.att")
+        for r, p in zip(court.roots, places):                      # each stands where court_layout put her
+            np.testing.assert_array_equal(bee.rig(r)["matrix"], bee.placed(
+                kind="worker", pose=p.pose, expression=p.expression, seed=p.seed, location=p.location,
+                normal=p.normal, heading=p.heading, scale=p.scale).matrix)
+        centre = bee.rig(root)["location"]
         far = centre + bee.world_matrix(root)[:3, 0] * 40.0
-        self.assertEqual(clear(np.array([centre, far])).tolist(), [True, False])
+        self.assertEqual(court.clear(np.array([centre, far])).tolist(), [True, False])
+        with self.assertRaises(ValueError):
+            swarm.court(self.coll, root, name="change-test.design", design={"curl_radius": 0.2})
+
+
+class CourtLayout(unittest.TestCase):
+    """court_layout and court_clear on numbers: a queen placed, not built."""
+
+    def queen(self, along=1.0):
+        q = bee.placed(pose=bee.pose(**QUEEN_POSE), **QUEEN_AT)._asdict()
+        q["matrix"] = q["matrix"] @ np.diag([1.0, along, 1.0, 1.0])
+        return q
+
+    def test_the_ring_and_the_two_at_her_head(self):
+        from storybook3d.cast import swarm
+        q = self.queen(1.2)
+        places = swarm.court_layout(q, seed=3, name="att")
+        self.assertEqual([p.name for p in places], [f"att.{k}" for k in range(7)] + ["att.feed.0", "att.feed.1"])
+        self.assertEqual([p.feeds for p in places], [False] * 7 + [True, False])
+        loc, n = q["location"], q["normal"]
+        for p in places:                                            # on her surface, clear of her, facing her
+            self.assertAlmostEqual(float((p.location - loc) @ n), 0.0, places=9)
+            self.assertGreater(float(np.linalg.norm(p.location - loc)), 3.0)
+            self.assertAlmostEqual(float(p.heading @ n), 0.0, places=9)
+            np.testing.assert_array_equal(p.normal, n)
+            self.assertGreater(float(p.heading @ (loc - p.location)), 0.0)
+        ring = places[:7]
+        self.assertEqual([p.touch for p in ring], ["antenna_target" in p.pose for p in ring])
+        self.assertGreaterEqual(sum(p.touch for p in ring), 3)
+        self.assertEqual(places[7].pose["tongue_target"].tolist(), bee.mouth_point(q).tolist())
+        left = np.cross(bee.world_matrix(q)[:3, 1], n)              # four on one flank, three on the other
+        self.assertEqual(sorted(int(np.sign((p.location - loc) @ left)) for p in ring), [-1] * 3 + [1] * 4)
+
+    def test_the_same_seed_gives_the_same_court(self):
+        from storybook3d.cast import swarm
+        a, b = swarm.court_layout(self.queen(), seed=5), swarm.court_layout(self.queen(), seed=5)
+        c = swarm.court_layout(self.queen(), seed=6)
+        self.assertTrue(all(np.array_equal(x.location, y.location) for x, y in zip(a, b)))
+        self.assertFalse(all(np.array_equal(x.location, y.location) for x, y in zip(a, c)))
+
+    def test_clear_keeps_the_court_her_and_the_comb_behind_her(self):
+        from storybook3d.cast import swarm
+        q = self.queen(1.2)
+        places = swarm.court_layout(q, seed=3)
+        clear = swarm.court_clear(q, places, margin=2.0)
+        loc, n = q["location"], q["normal"]
+        back = bee.world_matrix(q)[:3, 1] / np.linalg.norm(bee.world_matrix(q)[:3, 1])
+        tail = bee.body_point(q, "abdomen", (0.0, float(q["body"].abd_r[1]), 0.0))
+        side = np.cross(back, n)
+        pts = np.array([loc,                                        # under her
+                        tail + back * 2.0 - n * ((tail - loc) @ n),  # the open comb behind her tail
+                        places[0].location,                         # where one of the court stands
+                        loc + side * 60.0,                          # far off to her side
+                        loc - back * 60.0])                         # far ahead of her
+        self.assertEqual(clear(pts).tolist(), [True, True, True, False, False])
+        wider = swarm.court_clear(q, places, margin=30.0)
+        self.assertTrue(wider(loc + side * 30.0)[0])
+        self.assertFalse(clear(loc + side * 30.0)[0])
 
 
 if __name__ == "__main__":

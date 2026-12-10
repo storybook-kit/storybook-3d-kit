@@ -6,7 +6,7 @@ built bees that stand round a hero (the Queen's attendants, the sisters round a 
     rows = fanning_rows(collection, patch, rows=2, per_row=9, seed=2)
     sky = sky_stream(collection, entrance, 400, seed=3)
     ring = attendants(queen_root, n=8, seed=1)
-    roots, clear = court(collection, queen_root)                    # a court that reads from across the page
+    roots, drop, clear = court(collection, queen_root)              # a court that reads from across the page
 
 A crowd is a handful of pose variants (`sources`), each built once at level of detail 2 by `bee.crowd_source` and
 instanced through geometry nodes (`core.scatter`), with a seeded heading, size and tint per bee, so several thousand
@@ -15,10 +15,12 @@ cost little more memory than the handful. Units are bee units. Every random choi
 Placement helpers: `Patch` (a rectangle on a plane), `scatter_points` (random points with a minimum spacing and
 keep-out regions), the facing rules `facing_toward`, `facing_along`, `facing_random`, and `place` (instance sources
 at points with headings on a surface) / `place_flying`; `without_fuzz` (sources for a crowd too small for fuzz).
-Rings: `ring`, `attendants` and `watchers` stand close round a hero; `court` places the Queen's attendants to read
-from across a page and says where a crowd round them must keep clear (sets.cutaway.crowd's keep_out).
+Rings: `ring`, `attendants` and `watchers` stand close round a hero; `court` builds the Queen's attendants to read
+from across a page, where `court_layout` puts them (numbers only, nothing built), and says where a crowd round them
+must keep clear (`court_clear`, a test of world points).
 """
 import math
+from typing import NamedTuple
 
 import bpy
 import numpy as np
@@ -376,30 +378,75 @@ def attendants(queen_root, n=8, seed=1, collection=None, lod=1, feed=2, touch=0.
     return roots, drops
 
 
-def court(collection, queen, sides=((0.04, 0.37, 0.69, 1.0), (0.16, 0.56, 0.93)), gap=4.2, margin=4.0, seed=3,
-          scale=0.95, name="attendant", **bee_args):
-    """The Queen's court placed to read from across a page (attendants is the close-up ring): workers (lod 1) in a
-    loose ring round her on the same surface, every one facing her with her head level, a clear strip of comb
-    between their faces and her flank that their antennae reach across (`gap` units from her outline to the point
-    under each one's thorax; about seven in ten touch her); two more at her head, the first mouth to mouth with her
-    passing food with a drop of it between them ('<name>.drop'), the second a step back waiting her turn. The comb
-    behind her tail is left open, so the cell she is laying into shows. Works on a queen as she is now (lengthen).
+# The court's shape (court_layout, court_clear), in bee units unless marked.
+COURT_SIDES = ((0.04, 0.37, 0.69, 1.0), (0.16, 0.56, 0.93))   # where along her left and her right flank each of the
+                                                              # ring stands: 0 beside her head .. 1 beside her tail
+COURT_ARC = (46.0, 150.0)       # the part of her outline the ring stands along, in degrees from straight ahead of
+                                # her (0) to straight behind (180): it stops short of her tail, so the comb behind
+                                # it, the cell she lays into, stays open
+COURT_TOUCH = 0.7               # the share of the ring whose antennae reach her (the rest stand a little further off)
+MOUTH_REACH = 2.3               # how far the point under a worker's thorax is from her mouth, times her size
+COURT_FEEDERS = ((24.0, 0.5), (-50.0, 3.4))   # the two at her head: degrees round from straight ahead of her (to
+                                # her left), and units past mouth to mouth; the first feeds her, the second, further
+                                # off, waits her turn
+HALF_ATTENDANT = 3.4            # half an attendant's length, at scale 1
+HALF_HOUSE_BEE = 3.1            # half the length of a house bee in a crowd round the court
+COURT_OPEN = 3.0                # how far past the tip of her abdomen the comb is kept open
+COURT_SIDE = 4.0                # room kept along her flanks past her half width, besides the margin
 
-    sides: for her left and her right, where along that flank each worker stands (0 beside her head .. 1 beside her
-    tail). Names: '<name>.<k>' round her, '<name>.feed.0' and '.1' at her head. bee_args go to make_bee (cell,
-    fuzz_density, ...). Returns (roots, clear): clear(world points on the surface) is True where a house bee standing
-    there would come within `margin` units of the court, of the Queen or of the open comb behind her."""
-    rng = np.random.default_rng([seed, 31])
-    info = bee.rig(queen)
+
+class Placement(NamedTuple):
+    """Where one of the Queen's court stands and how (court_layout): make_bee's arguments for a worker, and what she
+    does."""
+    name: str
+    pose: dict
+    expression: object          # a preset name or a dictionary
+    seed: int
+    location: np.ndarray        # the point of the surface under her thorax
+    normal: np.ndarray          # the surface's normal: the Queen's
+    heading: np.ndarray         # the direction she faces
+    scale: float
+    touch: bool                 # her antennae reach the Queen
+    feeds: bool                 # she passes food mouth to mouth with the Queen
+
+
+class Court(NamedTuple):
+    """What court builds. roots: the court's bees, the ring and then the two at her head; drop: the drop of food
+    between the Queen's mouth and the feeder's ('<name>.drop'), not among the roots; clear: court_clear's test."""
+    roots: list
+    drop: object
+    clear: object
+
+
+def _queen_frame(queen):
+    """The Queen's frame on her surface, from her rig as she is now: the point under her thorax, the normal, her
+    scale, back (toward her tail, along the surface) and left, and the reach of her outline along `back`."""
     M = bee.world_matrix(queen)
-    loc, nrm, s = info["location"], info["normal"], info["scale"]
+    loc, nrm, s = queen["location"], queen["normal"], queen["scale"]
     back = kit.unit(M[:3, 1] - nrm * (M[:3, 1] @ nrm))
     left = np.cross(back, nrm)
-    ry = float(info["body"].abd_r[1])
+    ry = float(queen["body"].abd_r[1])
     head_y = float((bee.body_point(queen, "head", (0.0, -bee.HEAD_R[1], 0.0)) - loc) @ back)
     tail_y = float((bee.body_point(queen, "abdomen", (0.0, ry, 0.0)) - loc) @ back)
+    return loc, nrm, s, back, left, head_y, tail_y
+
+
+def court_layout(queen, sides=COURT_SIDES, gap=4.2, seed=3, scale=0.95, name="attendant"):
+    """Where the Queen's court stands, to read from across a page (attendants is the close-up ring), worked out from
+    numbers and building nothing: workers in a loose ring round her on the same surface, every one facing her with
+    her head level, a clear strip of comb between their faces and her flank that their antennae reach across (`gap`
+    units from her outline to the point under each one's thorax; about COURT_TOUCH of them touch her); two more at
+    her head, the first mouth to mouth with her passing food, the second a step back waiting her turn. The comb
+    behind her tail is left open, so the cell she is laying into shows.
+
+    queen: her rig as she is now (bee.rig(root), lengthen included), or bee.placed(...)._asdict() for a queen not
+    built. sides: for her left and her right, where along that flank each of the ring stands (0 beside her head .. 1
+    beside her tail). scale: the workers' scale (on top of each one's own size). Names: '<name>.<k>' round her,
+    '<name>.feed.0' and '.1' at her head. Returns a list of Placement, the ring first."""
+    rng = np.random.default_rng([seed, 31])
+    loc, nrm, s, back, left, head_y, tail_y = _queen_frame(queen)
     mid, half, wide = 0.5 * (head_y + tail_y), 0.5 * (tail_y - head_y), 1.0 * s
-    high = nrm * (info["ground"] * s * 0.95)                              # the height of her flank over the comb
+    high = nrm * (queen["ground"] * s * 0.95)                             # the height of her flank over the comb
     mouth = bee.mouth_point(queen)
 
     def outline(t):
@@ -408,52 +455,79 @@ def court(collection, queen, sides=((0.04, 0.37, 0.69, 1.0), (0.16, 0.56, 0.93))
         n = np.stack([np.sin(t) / wide, -np.cos(t) / half], -1)
         return e, n / np.linalg.norm(n, axis=-1, keepdims=True)
 
-    ts = np.radians(np.linspace(46.0, 150.0, 400))                        # the flank, short of the open comb behind her
+    ts = np.radians(np.linspace(*COURT_ARC, 400))
     e, n = outline(ts)
     run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(e + n * gap, axis=0), axis=1))])
-    roots, k = [], 0
-    for sign, places in zip((1.0, -1.0), sides):
-        for f in places:
+    places, k = [], 0
+    for sign, along in zip((1.0, -1.0), sides):
+        for f in along:
             t = float(np.interp(f * run[-1], run, ts))
-            touch = rng.random() < 0.7
+            touch = rng.random() < COURT_TOUCH
             g = gap + (rng.uniform(-0.45, -0.2) if touch else rng.uniform(0.2, 0.7))
             (ex, ey), (nx, ny) = outline(t)
             p = loc + left * sign * (ex + nx * g) + back * (ey + ny * g)
-            on_axis = float(np.clip(ey + ny * g, head_y + 0.9 * s, tail_y - 1.6 * s))
+            on_axis = float(np.clip(ey + ny * g, head_y + 0.9 * s, tail_y - 1.6 * s))     # where on her she looks
             ps = bee.pose("attend", head_nod=float(rng.uniform(-3.0, 2.0)), head_turn=float(rng.uniform(-6.0, 6.0)),
                           pitch=float(rng.uniform(2.0, 5.0)))
             if touch:
                 ps["antenna_target"] = loc + back * (0.7 * on_axis + 0.3 * ey) + left * sign * (0.8 * ex) + high
-            roots.append(bee.make_bee(collection, "worker", ps, ("neutral", "approving", "warm_smile")[k % 3],
-                                      seed=seed * 50 + k, lod=1, location=p, normal=nrm, heading=loc + back * on_axis - p,
-                                      scale=scale, name=f"{name}.{k}", **bee_args))
+            places.append(Placement(f"{name}.{k}", ps, ("neutral", "approving", "warm_smile")[k % 3], seed * 50 + k,
+                                    p, nrm, loc + back * on_axis - p, scale, touch, False))
             k += 1
     flat = mouth - loc - nrm * ((mouth - loc) @ nrm)
-    for j, (turn, away) in enumerate(((24.0, 0.5), (-50.0, 3.4))):       # the two at her head
+    for j, (turn, away) in enumerate(COURT_FEEDERS):
         d = kit.unit(-back * math.cos(math.radians(turn)) + left * math.sin(math.radians(turn)))
         size = bee.design_for("worker", seed * 50 + 40 + j)["size"] * scale
-        p = loc + flat + d * (2.3 * size + away)
+        p = loc + flat + d * (MOUTH_REACH * size + away)
         if j == 0:                                                        # she reaches up: the Queen stands taller
             ps = bee.pose("pass_nectar", pitch=10.0, head_nod=-8.0, tongue_target=mouth)
             expr = dict(smile=0.5, mouth_open=0.6, eye_open=0.8)
         else:
             ps = bee.pose("attend", antenna_target=mouth + d * 0.6, pitch=4.0, head_nod=-2.0)
             expr = "approving"
-        r = bee.make_bee(collection, "worker", ps, expr, seed=seed * 50 + 40 + j, lod=1, location=p, normal=nrm,
-                         heading=-d, scale=scale, name=f"{name}.feed.{j}", **bee_args)
-        if j == 0:
-            bee.nectar_drop(collection, mouth, r, radius=0.15, name=f"{name}.drop")
-        roots.append(r)
-    centres = np.array([bee.body_point(r, "thorax", (0.0, 1.0, 0.0)) for r in roots])
-    room = 3.4 * scale + 3.1 + margin                                     # half an attendant, the margin, half a house bee
+        places.append(Placement(f"{name}.feed.{j}", ps, expr, seed * 50 + 40 + j, p, nrm, -d, scale, j > 0, j == 0))
+    return places
+
+
+def court_clear(queen, places, margin=4.0):
+    """Where a crowd round the court keeps clear, as a test of world points: clear(points (N, 3) on the surface she
+    stands on) is True where a house bee standing there would come within `margin` units of one of the court
+    (`places`, from court_layout), of the Queen or of the open comb behind her tail. queen: her rig as she is now,
+    as for court_layout. Numbers only: nothing is built. This is not a keep_out for scatter_points, Patch or
+    comb_crowd here, whose keep-out regions and functions are in a patch's (u, v)."""
+    loc, _, s, back, _, head_y, tail_y = _queen_frame(queen)
+    wide = 1.0 * s
+    centres = np.array([bee.body_point(bee.placed(kind="worker", pose=p.pose, expression=p.expression, seed=p.seed,
+                                                  location=p.location, normal=p.normal, heading=p.heading,
+                                                  scale=p.scale)._asdict(), "thorax", (0.0, 1.0, 0.0)) for p in places])
+    room = np.array([HALF_ATTENDANT * p.scale + HALF_HOUSE_BEE + margin for p in places])
 
     def clear(points):
         q = np.asarray(points, np.float64).reshape(-1, 3)
-        near = np.linalg.norm(q[:, None, :] - centres[None, :, :], axis=2).min(1) < room
-        along = np.clip((q - loc) @ back, head_y, tail_y + 3.0)
-        return near | (np.linalg.norm(q - loc - along[:, None] * back, axis=1) < wide + 4.0 + margin)
+        near = (np.linalg.norm(q[:, None, :] - centres[None, :, :], axis=2) < room[None, :]).any(1)
+        along = np.clip((q - loc) @ back, head_y, tail_y + COURT_OPEN)
+        return near | (np.linalg.norm(q - loc - along[:, None] * back, axis=1) < wide + COURT_SIDE + margin)
 
-    return roots, clear
+    return clear
+
+
+def court(collection, queen, sides=COURT_SIDES, gap=4.2, margin=4.0, seed=3, scale=0.95, name="attendant", **bee_args):
+    """Build the Queen's court where court_layout puts it, on a queen as she is now (after lengthen): workers at lod 1
+    named '<name>.<k>' and '<name>.feed.0' / '.1', and a drop of food between her mouth and the feeder's
+    ('<name>.drop'). bee_args go to make_bee (cell, fuzz_density, ...), except design: court_layout places them by
+    their kind's design. Returns a Court(roots, drop, clear); clear is court_clear for the court and `margin`, and
+    takes world points."""
+    if "design" in bee_args:
+        raise ValueError("court: the court keeps the worker's design (court_layout places them by it)")
+    places = court_layout(bee.rig(queen), sides, gap, seed, scale, name)
+    roots, drop = [], None
+    for p in places:
+        r = bee.make_bee(collection, "worker", p.pose, p.expression, seed=p.seed, lod=1, location=p.location,
+                         normal=p.normal, heading=p.heading, scale=p.scale, name=p.name, **bee_args)
+        if p.feeds:
+            drop = bee.nectar_drop(collection, bee.mouth_point(queen), r, radius=0.15, name=f"{name}.drop")
+        roots.append(r)
+    return Court(roots, drop, court_clear(bee.rig(queen), places, margin))
 
 
 def without_fuzz(variants):
