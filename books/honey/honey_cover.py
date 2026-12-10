@@ -23,7 +23,7 @@ What is not as the kit builds it, or not as a camera would see it:
   Marigold      so close to the lens, a bee 11 cm off would be as soft as the far garden and her frayed wing edges
                 would not read. She is built on her own line of sight, nearer and smaller in proportion
                 (`marigold_pull`): a figure scaled about the camera has the same picture, only sharper.
-  the pellets   each pollen pellet is the kit's, with grains of the same yellow bedded all over it (_packed).
+  the pellets   each pollen pellet is the kit's, with grains of the same yellow bedded all over it (bee.pack_pellets).
   the lavender  near the camera the kit's bushes would stand up into the words band: the near plants are single
                 stems placed by pixel, and the bushes behind them are smaller the nearer they stand (_lavender).
                 The near stems carry a head built here (_lavender_head): the kit's, a third of a page tall, is a
@@ -128,50 +128,6 @@ def _glints(corneas, aim, size, lift, material):
     return made
 
 
-def _loop_points(root):
-    """The loop at the tip of Clover's left antenna as world points, for the layout check: her antenna's path with
-    the loop (bee.antenna_path) less the same path without it."""
-    info = bee.rig(root)
-    body, pose = info["body"], info["pose"]
-    M = info["matrix"] @ body.H
-    Mi = np.linalg.inv(M)
-    aim = pose["antenna_target"] or {}
-    aim = aim if isinstance(aim, dict) else {"L": aim}
-    target = apply(Mi, np.asarray(aim["L"], np.float64)) if aim.get("L") is not None else None
-    face = apply(Mi, np.asarray(pose["curl_face"], np.float64)) if pose["curl_face"] is not None else None
-    stem = bee.antenna_path(body, "L", pose, 0.0, target)
-    full = bee.antenna_path(body, "L", pose, info["design"]["curl_radius"], target, face)
-    return apply(M, full[len(stem):])
-
-
-def _packed(root, coll, grains, seed):
-    """Pollen packed into each of a bee's pellets: grains of her own yellow bedded all over the kit's smooth pellet
-    (the same place, size and turn as bee.legs_geo gives it), so it reads as a ball pressed together from dust.
-    Returns the object, or None when she carries no pellets."""
-    name = root.name
-    pellets = bpy.data.objects.get(f"{name}.pellets")
-    if pellets is None or grains <= 0:
-        return None
-    co = np.empty(len(pellets.data.vertices) * 3)
-    pellets.data.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    half = len(co) // 2                                                             # one ball per hind leg, left first
-    rng = np.random.default_rng([515, seed])
-    geos = []
-    for ball in (co[:half], co[half:]):
-        c = ball.mean(0)
-        axes = np.linalg.svd(ball - c, full_matrices=False)[2]                      # its long, middle and short axes
-        radii = np.abs((ball - c) @ axes.T).max(0)
-        for d in flora.fib_sphere(int(grains)):
-            d = unit(d + rng.normal(size=3) * 0.10)
-            r = rng.uniform(0.020, 0.040)
-            p = c + (d * radii * rng.uniform(0.97, 1.03)) @ axes
-            geos.append(kit.uv_sphere(r * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(kit.frame(p)))
-    ob = Geo.merge(geos).to_object(f"{name}.pellets.grains", coll, root, bpy.data.materials[f"{name}.dust"])
-    ob.cycles.use_deform_motion = False
-    return ob
-
-
 def _bee_light(g, key, root, sun, rim=1.0, fill=1.0):
     """The light a bee carries with her: a warm rim from behind on the side away from the sun, and the lawn's soft
     light from below in front, each a small disc lamp the camera does not see, its strength in the sun lamp's units
@@ -193,8 +149,8 @@ def _bee_light(g, key, root, sun, rim=1.0, fill=1.0):
 
 # for the layout check: Rafi's head without the hair, in its own frame, and a hand from wrist to fingertips
 HEAD_BALL = np.concatenate(
-    [flora.fib_sphere(48) * child.CRANIUM_R + child.CRANIUM_C, flora.fib_sphere(32) * child.JAW_R + child.JAW_C]
-    + [flora.fib_sphere(16) * (child.CHIN_R + 4.0) + child.CHIN_C, np.asarray([child.NOSE_TIP])])
+    [kit.fib_sphere(48) * child.CRANIUM_R + child.CRANIUM_C, kit.fib_sphere(32) * child.JAW_R + child.JAW_C]
+    + [kit.fib_sphere(16) * (child.CHIN_R + 4.0) + child.CHIN_C, np.asarray([child.NOSE_TIP])])
 HAND_BOX = np.array([[x, y, z] for x in (-11.0, 11.0) for y in (0.0, 44.0) for z in (-8.0, 14.0)])
 
 
@@ -415,6 +371,8 @@ def build(params):
     st = frame.Level((0.0, 0.0, g("cam_z", 62.0)), SIZE, fov=g("fov", 62.0), horizon=g("horizon", 1090.0))
     eye = st.eye
     fwd, rt = np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])
+    d_c = st.depth(g("clover_ppu", 148.0))                                          # Clover's depth and place, read once:
+    clover_at = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)         # she is built there, Rafi watches there
 
     # ---- light: a sunny morning, the sun over the camera's left shoulder (on the faces, on the blossom)
     band_top = math.degrees(math.atan((st.horizon - 0.30 * H) / math.hypot(st.k, W / 2)))    # the band's lowest elevation
@@ -431,9 +389,6 @@ def build(params):
     # ---- Clover: flying out of the picture toward the reader and the book's opening edge, her face to the camera
     focus = g("focus", 0.0)
     if only in ("", "clover"):
-        ppu = g("clover_ppu", 148.0)
-        d_c = st.depth(ppu)
-        at = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), d_c)
         pose = dict(yaw=g("yaw", 30.0), pitch=g("pitch", 10.0), roll=g("roll", 5.0),
                     head_turn=g("head_turn", -32.0), head_nod=g("head_nod", -2.0), head_tilt=g("head_tilt", 6.0),
                     wing_raise=g("wing_raise", 58.0), wing_sweep=g("wing_sweep", 16.0), wing_twist=g("wing_twist", -48.0),
@@ -454,15 +409,15 @@ def build(params):
                     mouth_open=g("mouth_open", 0.8), mouth_width=g("mouth_width", 1.1), brow_tilt=g("brow_tilt", 5.0),
                     lower_lid=g("lower_lid", 0.3), blush=g("blush", 1.4))
         # the tip of her left antenna is held out to the picture's right, across the line of sight, against the sky
-        head_c = at + np.array([0.74, -1.2, 0.5])
+        head_c = clover_at + np.array([0.74, -1.2, 0.5])
         curl_at = head_c + rt * g("curl_right", 1.25) + UP * g("curl_up", 1.55) + fwd * g("curl_back", -0.15)
         pose.update(antenna_target={"L": tuple(curl_at)}, curl_face=tuple(eye))   # and its loop lies flat to the camera
         clover = bee.make_bee(coll, "clover", pose, face, pollen=g("pollen", 0.6), pellets=g("pellets", 1.4), seed=7,
-                              lod=0, location=tuple(at), name="Clover", fuzz_density=g("fuzz_density", 7000.0),
+                              lod=0, location=tuple(clover_at), name="Clover", fuzz_density=g("fuzz_density", 7000.0),
                               pollen_size=g("pollen_size", 1.2),
                               design={"curl_radius": g("curl_radius", 0.26), "antenna_width": g("antenna_width", 1.15)})
-        loop = _loop_points(clover)
-        _packed(clover, coll, g("grains", 340), 1)
+        loop = bee.antenna_loop(clover)
+        bee.pack_pellets(clover, coll, g("grains", 340), 1)
         _fine_veins(clover, coll, g("vein_thin", 0.7), g("vein_alpha", 0.4), g("vein_edge_alpha", 0.55), "#7a4a20")
         bpy.context.view_layer.update()
         c_eyes = bee.eye_objects(clover)
@@ -515,9 +470,8 @@ def build(params):
         rpose = child.named_pose("eye_lens", side=side, glass_reach=reach, handle_radius=handle_r)
         rface = dict(eye_open=1.0, lower_lid=0.2, brow_raise=0.45, brow_inner=0.3, smile=0.5, mouth_open=0.1, pupil=0.48)
         r_at = st.on_ground(g("rafi_x", 1300.0), g("rafi_depth", 2150.0))
-        watch = st.point(g("clover_x", 2450.0), g("clover_y", 1004.0), st.depth(g("clover_ppu", 148.0)))
         rafi = child.make_child(coll, "summer", rpose, rface, lod=g("rafi_lod", 0), location=tuple(r_at),
-                                rotation=g("rafi_turn", -12.0), name="Rafi", look_at=tuple(watch), lens_to=tuple(eye))
+                                rotation=g("rafi_turn", -12.0), name="Rafi", look_at=tuple(clover_at), lens_to=tuple(eye))
         glass = props.magnifying_glass(coll, lens_radius=lens_r, focal_length=100.0 * sc, handle_length=handle_l,
                                        handle_radius=handle_r)
         child.place_in_hand(rafi, side, glass)
