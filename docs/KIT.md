@@ -17,7 +17,7 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands |
 | `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`), and `eyes.py`, the painted catchlights both use |
 | `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`) |
-| `src/storybook3d/light.py` | lighting presets by time of day and place; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade |
+| `src/storybook3d/light.py` | lighting presets by time of day and place; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade; painted shadow (`Silhouette`, `shadow_share`, `shade_by`, `paint_dark`, `shade_under`) where no lamp may throw it |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
 | `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page |
 

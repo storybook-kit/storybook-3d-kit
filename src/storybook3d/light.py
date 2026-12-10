@@ -29,6 +29,15 @@ Neither lamp is linked to objects. Linked lamps gave two different pictures from
 and tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
 stands, how wide it opens and how far it is (its light falls off with the square of the distance). lift(objects,
 toward), a shadowless sun linked to the objects it lifts, is the older way to lift a trunk; pages use shade_lift.
+
+Painted shadow, for a shadow no lamp in the scene may throw (a lamp there would light what casts it far more than
+what receives it):
+  shadow_share(points, lamp, radius, things)   the share of a round lamp that occluders keep from world points;
+                                               occluders are anything with hides(eye, points): a Silhouette, or a
+                                               comb face (sets.hive.Face)
+  shade_by(material) and paint_dark(objects, share, strength)   a material darkened by a mesh attribute, and the
+                                               attribute written from a share function
+  shade_under(ob, point, normal)               a vertex-coloured skin darkened where it goes under a surface
 """
 import math
 from types import SimpleNamespace
@@ -323,6 +332,107 @@ def spot(name, at, to, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, cone=30.
                         _on_axis(at, to, sun, studio, point=True), color, cone, blend, soft, collection, specular, glossy)
     ob.visible_camera = camera
     return ob
+
+
+# ------------------------------------------------------------------------------------------------- painted shadow
+
+
+class Silhouette:
+    """What a small thing hides, taken as flat: a raster of its skin's world points in the plane y = their mean,
+    which faces an eye looking along +Y (frame.Level's camera, or a lamp beside it). cell: the raster's step in
+    units; a gap of one cell between neighbouring points is closed."""
+
+    def __init__(self, points, cell=0.5):
+        p = np.asarray(points, np.float64).reshape(-1, 3)
+        if not len(p):
+            raise ValueError("Silhouette: no points")
+        self.y, self.cell = float(p[:, 1].mean()), cell
+        self.x0, self.z0 = float(p[:, 0].min()) - 2 * cell, float(p[:, 2].min()) - 2 * cell
+        mask = np.zeros((int(np.ptp(p[:, 0]) / cell) + 6, int(np.ptp(p[:, 2]) / cell) + 6), bool)
+        mask[((p[:, 0] - self.x0) / cell).astype(np.int64), ((p[:, 2] - self.z0) / cell).astype(np.int64)] = True
+        grown = mask.copy()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            grown |= np.roll(np.roll(mask, di, 0), dj, 1)
+        self.mask = grown
+
+    def hides(self, eye, points):
+        """True for the world points the thing keeps from `eye` (an eye in front of its plane, at smaller y): the
+        line from the eye meets the raster before it reaches the point."""
+        eye = np.asarray(eye, np.float64)
+        d = np.asarray(points, np.float64).reshape(-1, 3) - eye
+        t = (self.y - eye[1]) / np.maximum(d[:, 1], 1e-9)
+        hit = eye + d * t[:, None]
+        i = np.floor((hit[:, 0] - self.x0) / self.cell).astype(np.int64)
+        j = np.floor((hit[:, 2] - self.z0) / self.cell).astype(np.int64)
+        ok = (t > 0) & (t < 0.999) & (i >= 0) & (j >= 0) & (i < self.mask.shape[0]) & (j < self.mask.shape[1])
+        return ok & self.mask[np.where(ok, i, 0), np.where(ok, j, 0)]
+
+
+def shadow_share(points, lamp, radius, things, samples=24):
+    """For world points, the share (0..1) of a round lamp that the `things` keep from them: 0 in the light, 1 in
+    full shadow, between the two in the soft edge. The lamp is a disc of `radius` units round `lamp`, in the x-z
+    plane (facing along Y), sampled at `samples` points of an even spiral; it is not in the scene. things: anything
+    with hides(eye, points) -> bool mask (Silhouette, sets.hive.Face)."""
+    points = np.asarray(points, np.float64).reshape(-1, 3)
+    share = np.zeros(len(points))
+    for i in range(samples):
+        r, a = radius * math.sqrt((i + 0.5) / samples), i * 2.399963
+        at = np.asarray(lamp, np.float64) + [r * math.cos(a), 0.0, r * math.sin(a)]
+        hidden = np.zeros(len(points), bool)
+        for thing in things:
+            hidden |= thing.hides(at, points)
+        share += hidden
+    return share / samples
+
+
+def shade_by(material, instancer=False, attribute="dark"):
+    """Let a built material be darkened from its geometry: the share `attribute` (0 none .. 1 black) of its surface
+    turns black. The attribute is a point attribute of the mesh, or with instancer=True of the points that instance
+    it (core.scatter); a thing that has none stays as it was. Write it with paint_dark. Refuses a material whose
+    output has nothing in its Surface."""
+    tree = material.node_tree
+    out = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial"), None) if tree else None
+    if out is None or not out.inputs["Surface"].links:
+        raise ValueError(f"shade_by: {material.name} has no surface to darken")
+    surface = out.inputs["Surface"]
+    share = tree.nodes.new("ShaderNodeAttribute")
+    share.attribute_type, share.attribute_name = ("INSTANCER" if instancer else "GEOMETRY"), attribute
+    black = tree.nodes.new("ShaderNodeBsdfDiffuse")
+    black.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    tree.links.new(share.outputs["Fac"], mix.inputs[0])
+    tree.links.new(surface.links[0].from_socket, mix.inputs[1])
+    tree.links.new(black.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], surface)
+
+
+def paint_dark(objects, share, strength, attribute="dark"):
+    """Write the darkening for shade_by into each mesh object of `objects` (for an instancer, per instance): strength
+    times share(world points of its vertices), held to 0..0.9. Objects of other types and empty meshes are passed
+    over. Update the view layer first if they have just been placed."""
+    for ob in objects:
+        if ob.type != "MESH" or not len(ob.data.vertices):
+            continue
+        dark = np.clip(strength * share(kit.mesh_points(ob)), 0.0, 0.9).astype(np.float32)
+        ob.data.attributes.new(attribute, "FLOAT", "POINT").data.foreach_set("value", dark)
+
+
+def shade_under(ob, point, normal, strength=0.8, soft=(-0.3, 1.2), attribute="col"):
+    """Darken a vertex-coloured mesh (its colour attribute `attribute`, as a bee's skin) where it nears and goes under
+    a surface given by a point of it and its outward normal: from soft[0] units (negative: above it) to fully at
+    soft[1] units under it, where the colour is multiplied by 1 - strength. For what goes down into a hole the
+    page's lamps shine straight into (a queen's abdomen laying into a cell)."""
+    data = ob.data.attributes.get(attribute) if ob.type == "MESH" else None
+    if data is None:
+        raise ValueError(f"shade_under: {ob.name} has no colour attribute '{attribute}'")
+    co = kit.mesh_points(ob)
+    depth = (np.asarray(point, np.float64) - co) @ kit.unit(normal)
+    keep = 1.0 - strength * kit.smoothstep(soft[0], soft[1], depth)
+    col = np.empty(len(co) * 4, np.float32)
+    data.data.foreach_get("color", col)
+    col = col.reshape(-1, 4)
+    col[:, :3] *= keep[:, None].astype(np.float32)
+    data.data.foreach_set("color", col.ravel())
 
 
 # ------------------------------------------------------------------------------------------------- the sky
