@@ -86,7 +86,7 @@ class SceneScript(unittest.TestCase):
 
     SHOT = "tests/shots/tiny.py"
 
-    def header(self, **record):
+    def header(self, commands=("film3d", "storybook3d"), problems=None, **record):
         files = [self.SHOT, "src/storybook3d/__init__.py"]
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
         shown = subprocess.run(["git", "show", f"{commit}:{self.SHOT}"], cwd=ROOT, capture_output=True).stdout
@@ -97,7 +97,7 @@ class SceneScript(unittest.TestCase):
         release = {"kit": "storybook-3d", "version": "0.1.0", "commit": commit, "python": python,
                    "platform": "darwin-arm64", "pins": pins, "wheel": "https://example.org/kit.whl",
                    "wheel_sha256": "0" * 64, "requirements": "https://example.org/req.txt",
-                   "requirements_sha256": "1" * 64, "command": "storybook3d",
+                   "requirements_sha256": "1" * 64, "commands": ["film3d", "storybook3d"],
                    "modules": {"storybook3d/__init__.py": hashlib.sha256((ROOT / files[1]).read_bytes()).hexdigest()}}
         rec = {"source": {"path": self.SHOT, "files": files,
                           "source_sha256": deliver.sources_sha256(files, ROOT), "shot_params": {}},
@@ -106,9 +106,11 @@ class SceneScript(unittest.TestCase):
                "versions": {"bpy": "5.3.0", "numpy": "2.5.5", "pillow": "13.0.0", "python": python},
                "master": {"size": [160, 80], "png_sha256": "2" * 64},
                "encoder": {"libwebp": "1.6.0", "quality": 92, "method": 6}, **record}
-        problems = []
-        text = deliver.script_for("HONEY-01_v1", rec, release, "Clover", "3d", problems)
-        self.assertEqual(problems, [])
+        release["commands"] = list(commands)
+        found = [] if problems is None else problems
+        text = deliver.script_for("HONEY-01_v1", rec, release, "Clover", "3d", found)
+        if problems is None:
+            self.assertEqual(found, [])
         return text
 
     def test_the_record_names_the_command(self):
@@ -117,6 +119,12 @@ class SceneScript(unittest.TestCase):
 
     def test_a_record_from_before_renders_with_storybook3d(self):
         self.assertIn("#   .venv/bin/storybook3d render HONEY-01_v1.py --out HONEY-01_v1.png", self.header())
+
+    def test_a_command_the_release_does_not_install_is_refused(self):
+        problems = []
+        self.assertIsNone(self.header(commands=("storybook3d",), problems=problems, cli="film3d"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("rendered by film3d, which the release does not install", problems[0])
 
     def test_toolchain_gives_the_command(self):
         release = {k: "x" for k in ("kit", "version", "commit", "python", "platform", "wheel", "wheel_sha256",

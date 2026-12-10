@@ -5,7 +5,8 @@
 Writes dist/v<version>/:
   storybook_3d-<version>-py3-none-any.whl     the kit (pure Python; the build is reproducible byte for byte)
   storybook-3d-<version>-requirements.txt     every runtime dependency, pinned, with sha256s (uv export)
-  release.json                                URLs, sha256s, commit, Python, platform, pins, and the sha256 of every
+  release.json                                URLs, sha256s, commit, Python, platform, pins, the commands the wheel
+                                              installs ([project.scripts]), and the sha256 of every
                                               Python file of every module the wheel ships (tools/deliver.py checks
                                               page records against them)
 The modules are the ones uv_build's module-name names in pyproject.toml, one name or a list of names
@@ -74,7 +75,7 @@ def main():
         "version": version,
         "commit": git("rev-parse", "HEAD")[:12],
         "dirty": bool(dirty),
-        "command": "storybook3d",
+        "commands": sorted(project.get("scripts", {})),                           # the console scripts it installs
         "python": platform.python_version(),
         "platform": f"{sys.platform}-{platform.machine()}",
         "wheel": f"{base}/{wheel.name}",

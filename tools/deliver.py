@@ -192,6 +192,9 @@ def script_for(stem, rec, release, title, edition, problems):
     src, s, v, cli = rec["source"], rec["settings"], rec["versions"], rec.get("cli", "storybook3d")
     files, shot = src["files"], src["path"]
     bad = lambda msg: problems.append(f"{stem}.py: {msg}")
+    if cli not in release["commands"]:
+        return bad(f"it was rendered by {cli}, which the release does not install (it installs "
+                   f"{', '.join(release['commands'])})")
     if sources_sha256(files, ROOT) != src["source_sha256"]:
         return bad("the sources it rendered from have changed since; render again")
     shipped = {m.split("/")[0] for m in release["modules"]}         # storybook3d, and any package beside it
