@@ -27,7 +27,7 @@ import bpy
 import numpy as np
 
 from .. import core as kit
-from ..core import Geo, lin, lin3, rot, frame, unit, smoothstep
+from ..core import Geo, fib_sphere, lin, lin3, rot, frame, unit, smoothstep
 
 
 # ------------------------------------------------------------------------------------------------- small helpers
@@ -88,14 +88,6 @@ def ring(geo, count, radius=0.0, tilt=0.0, spin0=0.0, height=0.0):
         R = rot("z", spin0 + 360.0 * k / count) @ rot("x", tilt)
         out.append(geo.transformed(frame(R @ np.array([0, radius, 0.0]) + np.array([0, 0, height]), R)))
     return Geo.merge(out)
-
-
-def fib_sphere(n):
-    i = np.arange(n) + 0.5
-    z = 1 - 2 * i / n
-    r = np.sqrt(1 - z * z)
-    a = i * math.pi * (3 - math.sqrt(5))
-    return np.stack([r * np.cos(a), r * np.sin(a), z], 1)
 
 
 # ------------------------------------------------------------------------------------------------- grass and clover

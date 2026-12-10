@@ -1522,6 +1522,63 @@ def _rig_of(root):
     return root if isinstance(root, dict) else _RIGS[root.name]
 
 
+def antenna_loop(root):
+    """The loop at the tip of her left antenna as world points, as she is now: the antenna's path with its loop
+    (antenna_path) less the same path without it, aimed and turned as make_bee built it. For a layout check, or
+    anything else that must find the curl on the canvas. An empty (0, 3) array for a bee whose design does not curl
+    (antennae_of). root: her root, or a rig dict in its place (as for world_matrix)."""
+    info = _rig_of(root)
+    body, pose = info["body"], info["pose"]
+    radius = antennae_of(info["design"])["curl_radius"]
+    if radius <= 0.0:
+        return np.zeros((0, 3))
+    M = info["matrix"] @ body.H
+    Mi = np.linalg.inv(M)
+    aim = pose["antenna_target"] or {}
+    aim = aim if isinstance(aim, dict) else {"L": aim, "R": aim}
+    target = apply(Mi, np.asarray(aim["L"], np.float64)) if aim.get("L") is not None else None
+    face = apply(Mi, np.asarray(pose["curl_face"], np.float64)) if pose["curl_face"] is not None else None
+    stem = antenna_path(body, "L", pose, 0.0, target)
+    full = antenna_path(body, "L", pose, radius, target, face)
+    return apply(M, full[len(stem):])
+
+
+def pack_pellets(root, collection, grains, seed=1, material=None):
+    """Pollen packed into each of a built bee's two pellets: `grains` grains bedded all over each smooth pellet, at
+    the place, size and turn legs_geo gives it, so it reads as a ball pressed together from dust. One object,
+    '<name>.pellets.grains', parented to her root, in `material` (default her own '<name>.dust'). Returns it, or
+    None when grains is 0 or she has no '<name>.pellets' object (no pellets, or a crowd bee, whose pellets are part
+    of its one mesh). Raises ValueError when the pellets are not two equal balls or the material is missing."""
+    name = root.name
+    pellets = bpy.data.objects.get(f"{name}.pellets")
+    if pellets is None or grains <= 0:
+        return None
+    if material is None:
+        material = bpy.data.materials.get(f"{name}.dust")
+        if material is None:
+            raise ValueError(f"pack_pellets: no material {name}.dust (a bee built with shared materials?): pass one")
+    co = np.empty(len(pellets.data.vertices) * 3)
+    pellets.data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    if len(co) == 0 or len(co) % 2:
+        raise ValueError(f"pack_pellets: {pellets.name} is not two equal pellets ({len(co)} vertices)")
+    half = len(co) // 2                                                             # one per hind leg, left first
+    rng = np.random.default_rng([515, seed])
+    geos = []
+    for ball in (co[:half], co[half:]):
+        c = ball.mean(0)
+        axes = np.linalg.svd(ball - c, full_matrices=False)[2]                      # its long, middle and short axes
+        radii = np.abs((ball - c) @ axes.T).max(0)
+        for d in kit.fib_sphere(int(grains)):
+            d = unit(d + rng.normal(size=3) * 0.10)
+            r = rng.uniform(0.020, 0.040)
+            p = c + (d * radii * rng.uniform(0.97, 1.03)) @ axes
+            geos.append(kit.uv_sphere(r * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(frame(p)))
+    ob = Geo.merge(geos).to_object(f"{name}.pellets.grains", collection, root, material)
+    ob.cycles.use_deform_motion = False
+    return ob
+
+
 def world_matrix(root):
     """The 4x4 matrix that maps her own frame to the world as she is now (after lengthen, the stretched one). root:
     her root, or a rig dict in its place (rig(root), placed(...)._asdict(), stretched(...))."""
