@@ -26,7 +26,8 @@ on the 3200 x 1600 canvas.
 build() sets the camera and the light, then runs the stages in order: _eye (first: meshing his head is the build's
 largest passing need for memory), _garden, _clover (her flower and her, and the focus on her eyes), _giant, _middle
 (the middle distance) and _carpet (the words band). --set <stage>=0 leaves a stage out (STAGES); with _clover left
-out the focus stays on her plane and the middle distance's heads are all the plain kind.
+out the focus stays on her plane (build sets the depth of field once, after the stages) and the middle distance's
+heads are all the plain kind.
 """
 import dataclasses
 import math
@@ -323,7 +324,9 @@ class _Shot:
     glow: object                 # the painted catchlights' white
     side: str                    # the eye Rafi holds the glass to
     gaze: tuple                  # where he looks (child.make_child's gaze), the same for both of him
+    focus: float                 # the distance in focus: Clover's plane, until _clover puts it on her eyes
     glass: object = None         # the glass (_eye)
+    flower: object = None        # her flower head (_clover), whose mesh the middle distance uses again
 
     def at(self, px, py, depth):
         """The world point `depth` in front of the camera on canvas pixel (px, py)."""
@@ -438,11 +441,9 @@ def _garden(g, s):
 
 def _clover(g, s):
     """Clover's flower head, its top on her pixel in the plane of focus, and Clover on it: turned from profile toward
-    the camera, looking up and across at the eye. The lens is focused on her eyes."""
-    coll, at, d_c, cam, fwd, right, tan, glow = (bpy.context.scene.collection, s.at, s.d_c, s.cam, s.fwd, s.right,
-                                                 s.tan, s.glow)
+    the camera, looking up and across at the eye. Puts the focus on her eyes (s.focus) and her flower on s.flower."""
+    coll, at, d_c, cam, fwd, right, glow = bpy.context.scene.collection, s.at, s.d_c, s.cam, s.fwd, s.right, s.glow
     cam_pos, cam_f, cam_r, cam_u = s.basis
-    W, H = SIZE
     petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     radius = g("head_radius", 4.2)
     ball = flora.clover_ball(np.random.default_rng([707, 1]), radius, 190, hood=bool(g("hood", 1)))
@@ -450,7 +451,7 @@ def _clover(g, s):
     top = at(g("clover_x", 760.0), g("clover_y", 690.0), d_c)
     centre = top - UP * ball_top
     hero = kit.empty("hero.clover", coll, matrix=kit.frame(centre))
-    ball.to_object("hero.clover.flower", coll, hero, petal)
+    flower = ball.to_object("hero.clover.flower", coll, hero, petal)
     _stalk(centre[2]).to_object("hero.clover.green", coll, hero, leafy)
 
     turn = math.radians(g("clover_turn", 28.0))
@@ -496,9 +497,7 @@ def _clover(g, s):
     bpy.context.view_layer.update()
     corneas = bee.eye_objects(clover)
     eye_mid = np.mean([np.array(o.matrix_world.translation) for o in corneas], 0)
-    focus = float((eye_mid - cam_pos) @ cam_f) + g("focus_bias", 0.2)
-    # the lens radius that gives the far garden a blur `blur` pixels across
-    kit.depth_of_field(cam, focus, g("blur", 70.0) * tan * focus / W)
+    s.focus = float((eye_mid - cam_pos) @ cam_f) + g("focus_bias", 0.2)
     # a sparkle high in each eye and a small one low, painted on: the way the light falls, and the same in both
     def aim(out, at):
         see = unit(cam_pos - at)
@@ -507,6 +506,7 @@ def _clover(g, s):
 
     eyes.aimed_glints(corneas, aim, g("glint", 0.17), glow, name="sparkle")
     _key.update({"Clover": clover, "Clover's face": corneas, "pollen pellets": bpy.data.objects["Clover.pellets"]})
+    s.flower = flower
 
 
 def _giant(g, s):
@@ -538,15 +538,14 @@ def _giant(g, s):
 
 
 def _middle(g, s):
-    """The middle distance: a few more clover heads and sunlit leaves, placed by pixel. The heads are the hero's
-    flower again, or a plainer one (both plain when _clover is left out)."""
+    """The middle distance: a few more clover heads and sunlit leaves, placed by pixel. The heads are her flower
+    again (s.flower), or a plainer one (both plain when _clover is left out)."""
     coll, at, cam_r = bpy.context.scene.collection, s.at, s.basis[2]
     petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
     radius = g("head_radius", 4.2)
     plain = kit.hide_source(flora.clover_ball(np.random.default_rng([707, 2]), radius, 90, hood=False).to_object(
         "mid.clover.plain", coll, None, petal))
-    hero = bpy.data.objects.get("hero.clover.flower")
-    heads = ((hero or plain).data, plain.data)
+    heads = ((s.flower or plain).data, plain.data)
     for i, (px, py, depth, which) in enumerate(MID_HEADS):
         c = at(px, py, depth)
         root = kit.empty(f"mid.clover.{i}", coll, matrix=kit.frame(c, rot("z", 67.0 * i)))
@@ -606,15 +605,16 @@ def build(params):
     _light(g, heading)
     d_c = frame.depth_for(1.0, g("ppu", 130.0), cam, SIZE)                          # Clover's size: pixels per unit
     side = "R"                                                                      # the eye he holds the glass to
+    gaze = (f"eye_{side}", (g("gaze_x", -80.0), g("gaze_y", -30.0), 260.0))         # across and down, toward Clover
     s = _Shot(cam, eye, target, lens, heading, fwd, right, tan, (cam_pos, cam_f, cam_r, cam_u), d_c,
-              eyes.material(g("sparkle", 3.0)), side,
-              (f"eye_{side}", (g("gaze_x", -80.0), g("gaze_y", -30.0), 260.0)))   # across and down, toward Clover
+              eyes.material(g("sparkle", 3.0)), side, gaze, focus=d_c)
     for stage, make in (("eye", _eye), ("garden", _garden), ("clover", _clover), ("giant", _giant),
                         ("middle", _middle), ("carpet", _carpet)):
         if on[stage]:
             make(g, s)
-        elif stage == "clover":                                                     # focus on the plane she would be in
-            kit.depth_of_field(cam, d_c, g("blur", 70.0) * tan * d_c / W)
+    # in focus on her eyes (or, without her, on her plane); the lens radius gives the far garden a blur `blur` pixels
+    # across
+    kit.depth_of_field(cam, s.focus, g("blur", 70.0) * tan * s.focus / W)
 
 
 def key_objects():
