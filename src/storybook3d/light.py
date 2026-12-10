@@ -11,7 +11,6 @@ overridden by keyword). Each call makes:
   '<name>.sun'    a sun lamp with the preset's colour, strength and softness (angle), in the direction given by
                   sun_azimuth (a compass bearing in degrees: 0 is +Y, 90 is +X, 180 is -Y) and the elevation.
   '<name>.fill'   a faint shadowless sun from the opposite side at the sky's colour, lifting the shadow side.
-  lift(objects, toward)   a shadowless lamp linked to a few objects, to lift a trunk that sits in its crown's shade.
   haze        distance haze for the materials that ask for it: add_haze(material) mixes a material toward the
               horizon colour with distance from the camera (camera rays only), so far hedges and the house sit back.
 
@@ -22,9 +21,12 @@ Lamps a page aims itself, each set by what arrives on its axis, in the sun lamp'
 bright studio key (studio=, as sets.hive.LIGHT's levels):
   lamp(name, at, to, size, color, sun= or studio=)    a soft disc lamp
   spot(name, at, to, color, sun= or studio=, cone=)   a spot lamp that lights only what is inside its cone
-Neither is linked to objects. Linked lamps gave two different pictures from one build across fresh processes, and
-tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
-stands, how wide it opens and how far it is (its light falls off with the square of the distance).
+  shade_lift(targets, amount)   no lamp: something that sits in shade and must still read (a trunk under its own
+                                crown) glows a little in its own colour
+Neither lamp is linked to objects. Linked lamps gave two different pictures from one build across fresh processes,
+and tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
+stands, how wide it opens and how far it is (its light falls off with the square of the distance). lift(objects,
+toward), a shadowless sun linked to the objects it lifts, is the older way to lift a trunk; pages use shade_lift.
 """
 import math
 from types import SimpleNamespace
@@ -164,13 +166,83 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
     sun lamp without shadows that lights only `objects` (a list of objects, or a collection such as a tree's
     '<name>.wood'). toward: the direction from the objects to the lamp; strength is in the sun lamp's units.
     Returns the lamp. It is a linked lamp, and linked lamps gave two different pictures from one build across fresh
-    processes (HONEY-07), so tools/deliver.py refuses a page that uses it: a page lifts something in shade with a
-    little emission in that thing's own material instead."""
+    processes (HONEY-07), so tools/deliver.py refuses a page that uses it: a page uses shade_lift, which lifts with a
+    little emission in the thing's own materials and links nothing."""
     coll = objects if isinstance(objects, bpy.types.Collection) else kit.receivers_collection(f"{name}.receivers", objects)
     ob = kit.sun_light(name, toward, strength, color, 40.0, collection, receivers=coll)
     ob.data.use_shadow = False
     ob.data.specular_factor = 0.0
     return ob
+
+
+def _materials(targets):
+    """The materials of `targets` (see shade_lift), each once, in the order first met."""
+    if isinstance(targets, (bpy.types.Material, bpy.types.Object, bpy.types.Collection)):
+        targets = [targets]
+    out = []
+    for t in targets:
+        if isinstance(t, bpy.types.Material):
+            found = [t]
+        elif isinstance(t, bpy.types.Object):
+            found = [slot.material for slot in t.material_slots if slot.material is not None]
+        elif isinstance(t, bpy.types.Collection):
+            found = _materials(sorted(t.all_objects, key=lambda o: o.name))
+        else:
+            raise TypeError(f"shade_lift: {t!r} is not a material, an object or a collection")
+        for m in found:
+            if m not in out:
+                out.append(m)
+    return out
+
+
+def _feed(tree, source, socket):
+    """Link `source` (an input socket) into `socket`: what is linked into it, or its own value."""
+    if source.is_linked:
+        tree.links.new(source.links[0].from_socket, socket)
+    else:
+        v = source.default_value
+        socket.default_value = tuple(v)[:len(socket.default_value)] if hasattr(v, "__len__") else v
+
+
+def shade_lift(targets, amount):
+    """A painter's lift for something that sits in shade and must still read (a trunk under its own crown): every
+    Principled BSDF in the targets' materials emits its own base colour (what is linked into its base colour, when
+    something is) at `amount` times that colour, as a broad bounce of light would show it. Paint, not a lamp: each
+    material is set not to be sampled as a light (emission_sampling "NONE"), so the lift costs nothing in noise or
+    memory, and nothing is linked.
+
+    targets: a material, an object (its material slots), a collection (the materials of all its objects, its child
+    collections' included, such as a tree's '<name>.wood'), or a list of these. Each material is lifted once, in the
+    order first met; a collection's objects are taken by name. Every object that shares a lifted material lifts too.
+    A shader that already emits (the apple tree's ember glow, or an earlier lift) keeps that and the lift is added
+    to it; its own glow is then not sampled as a light either. Raises ValueError, before changing anything, for a
+    material with no Principled BSDF in its node tree (node groups are not searched). Returns the materials lifted."""
+    mats = _materials(targets)
+    for m in mats:
+        if not (m.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes)):
+            raise ValueError(f"shade_lift: material '{m.name}' has no Principled BSDF to lift")
+    for m in mats:
+        tree = m.node_tree
+        for n in [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]:
+            base, colour, strength = n.inputs["Base Color"], n.inputs["Emission Color"], n.inputs["Emission Strength"]
+            if not strength.is_linked and strength.default_value == 0.0:
+                _feed(tree, base, colour)
+                strength.default_value = amount
+                continue
+            own, lift, both = (tree.nodes.new("ShaderNodeVectorMath") for _ in range(3))
+            own.operation, lift.operation, both.operation = "SCALE", "SCALE", "ADD"
+            _feed(tree, colour, own.inputs[0])
+            _feed(tree, strength, own.inputs["Scale"])
+            _feed(tree, base, lift.inputs[0])
+            lift.inputs["Scale"].default_value = amount
+            tree.links.new(own.outputs[0], both.inputs[0])
+            tree.links.new(lift.outputs[0], both.inputs[1])
+            tree.links.new(both.outputs[0], colour)
+            for link in list(strength.links):
+                tree.links.remove(link)
+            strength.default_value = 1.0
+        m.cycles.emission_sampling = "NONE"
+    return mats
 
 
 # ------------------------------------------------------------------------------------------------- lamps a page aims

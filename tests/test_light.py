@@ -1,6 +1,7 @@
 """light.add_haze: a hazed material that emitted nothing before is not sampled as a lamp; one with its own emission
-keeps Cycles' default, so its light still reaches the scene. light.lamp and light.spot: their power for what arrives
-on the axis in either unit, and, rendered, that a sun, a disc lamp and a spot asked for the same give the same."""
+keeps Cycles' default, so its light still reaches the scene. light.shade_lift on a built tree's wood. light.lamp and
+light.spot: their power for what arrives on the axis in either unit, and, rendered, that a sun, a disc lamp and a
+spot asked for the same give the same."""
 import math
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import numpy as np
 
 from storybook3d import core as kit
 from storybook3d import light
+from storybook3d.sets import apple_tree
 
 
 def material(name, **principled):
@@ -52,6 +54,63 @@ class HazeSampling(unittest.TestCase):
         node.node_tree = g
         N.output(node.outputs[0])
         self.assertEqual(light.add_haze(m).cycles.emission_sampling, "AUTO")
+
+
+class ShadeLift(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.coll = bpy.data.collections.new("lift-test")
+        bpy.context.scene.collection.children.link(cls.coll)
+        cls.tree = apple_tree.make_tree(cls.coll, season="summer", canopy=0.0, apples=0.0, name="lift-test tree")
+
+    @classmethod
+    def tearDownClass(cls):
+        for ob in list(cls.coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(cls.coll)
+
+    def test_the_wood_glows_in_its_own_colour(self):
+        bark, twig = bpy.data.materials["lift-test tree.bark"], bpy.data.materials["lift-test tree.twig"]
+        self.assertEqual(bark.cycles.emission_sampling, "AUTO")
+        made = light.shade_lift(self.tree.wood, 0.3)
+        self.assertEqual(made, [bark, twig])                  # the limbs and the trunk share the bark: lifted once
+        for m in made:
+            self.assertEqual(m.cycles.emission_sampling, "NONE")
+            for n in (n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"):
+                base, glow = n.inputs["Base Color"], n.inputs["Emission Color"]
+                self.assertAlmostEqual(n.inputs["Emission Strength"].default_value, 0.3, places=6)
+                self.assertTrue(base.is_linked)
+                self.assertEqual(glow.links[0].from_socket, base.links[0].from_socket)
+        self.assertIsNone(self.tree.trunk.light_linking.receiver_collection)
+
+    def test_an_emission_of_its_own_is_kept(self):
+        m, N = kit.material("lift-test.ember")
+        p = N.principled(**{"Base Color": (0.4, 0.3, 0.2, 1.0), "Emission Color": (1.0, 0.6, 0.2, 1.0)})
+        ember = N.attr("ember", "Fac")
+        N.set(p, "Emission Strength", ember)
+        N.output(p)
+        ob = kit.Geo(np.eye(3), [], [[0, 1, 2]]).to_object("lift-test.ember", self.coll, material=m)
+        self.assertEqual(light.shade_lift([ob, m], 0.25), [m])               # an object, its material: once
+        strength, colour = p.inputs["Emission Strength"], p.inputs["Emission Color"]
+        self.assertFalse(strength.is_linked)
+        self.assertEqual(strength.default_value, 1.0)
+        both = colour.links[0].from_node                                     # its own glow plus the lift
+        own, lift = (both.inputs[i].links[0].from_node for i in (0, 1))
+        self.assertEqual((both.operation, own.operation, lift.operation), ("ADD", "SCALE", "SCALE"))
+        self.assertEqual(own.inputs["Scale"].links[0].from_socket, ember)
+        np.testing.assert_allclose(own.inputs[0].default_value, (1.0, 0.6, 0.2), atol=1e-6)
+        np.testing.assert_allclose(lift.inputs[0].default_value, (0.4, 0.3, 0.2), atol=1e-6)
+        self.assertAlmostEqual(lift.inputs["Scale"].default_value, 0.25, places=6)
+        self.assertEqual(m.cycles.emission_sampling, "NONE")
+
+    def test_refuses_a_material_with_no_principled_bsdf(self):
+        flat, N = kit.material("lift-test.emission")
+        N.output(N.new("ShaderNodeEmission").outputs[0])
+        twig = bpy.data.materials["lift-test tree.twig"]
+        before = twig.cycles.emission_sampling
+        with self.assertRaises(ValueError):
+            light.shade_lift([twig, flat], 0.3)
+        self.assertEqual(twig.cycles.emission_sampling, before)          # nothing was changed
 
 
 class Lamps(unittest.TestCase):
