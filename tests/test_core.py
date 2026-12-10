@@ -1,5 +1,5 @@
-"""core helpers whose output must not depend on the process: merged attributes, distance fields, the sky world; and
-the helpers for built objects (mesh_points, with_children, swell)."""
+"""core helpers whose output must not depend on the process: merged attributes, distance fields, the sky world, a
+closed band round a path (hoop); and the helpers for built objects (mesh_points, with_children, swell)."""
 import unittest
 
 import bpy
@@ -68,6 +68,35 @@ class ChangingBuilt(unittest.TestCase):
         with self.assertRaises(ValueError):
             core.swell(src, 1.5)
 
+
+
+class Hoop(unittest.TestCase):
+    def ring(self, normal=(0.0, 1.0, 0.0), sides=8):
+        th = np.arange(40) * 2.0 * np.pi / 40
+        n = np.asarray(normal, np.float64) / np.linalg.norm(normal)
+        u = np.cross(n, (0.0, 0.0, 1.0) if abs(n[2]) < 0.9 else (1.0, 0.0, 0.0))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        path = 5.0 * (np.cos(th)[:, None] * u + np.sin(th)[:, None] * v) + (1.0, 2.0, 3.0)
+        return path, n, core.hoop(path, 0.3, 0.6, sides, normal)
+
+    def test_a_closed_band_round_the_path_with_no_ends(self):
+        path, n, geo = self.ring()
+        self.assertEqual(geo.quads.shape, (40 * 8, 4))
+        self.assertEqual(len(geo.verts), 40 * 8)
+        self.assertTrue(np.all(np.bincount(geo.quads.ravel(), minlength=len(geo.verts)) == 4))    # no seam, no ends
+        along = (geo.verts - (1.0, 2.0, 3.0)) @ n
+        self.assertAlmostEqual(float(np.abs(along).max()), 0.3, places=9)            # depth_r along the normal
+        across = np.linalg.norm(geo.verts - (1.0, 2.0, 3.0) - along[:, None] * n, axis=1)
+        self.assertAlmostEqual(float(across.max()), 5.6, places=2)                    # plane_r either side of it
+        self.assertAlmostEqual(float(across.min()), 4.4, places=2)
+
+    def test_its_faces_point_away_from_the_middle_either_way_round(self):
+        for normal in ((0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.3, 0.2, 0.9)):
+            path, n, geo = self.ring(normal)
+            q = geo.verts[geo.quads]
+            out = np.cross(q[:, 1] - q[:, 0], q[:, 3] - q[:, 0])
+            self.assertGreater(float(np.sum(out * (q.mean(1) - path.mean(0)))), 0.0)
 
 
 class HeightOn(unittest.TestCase):

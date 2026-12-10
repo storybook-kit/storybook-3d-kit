@@ -306,6 +306,30 @@ def tube(path, radius, sides=10, ref=(0, 0, 1), round_start=True, round_end=True
     return Geo(verts, quads, tris, {"along": along})
 
 
+def hoop(path, depth_r, plane_r, sides=16, normal=(0.0, 1.0, 0.0)):
+    """A closed band swept round a closed path (n points, the last joining the first) that lies in a plane square to
+    `normal`: an oval section depth_r deep along the normal and plane_r wide in the plane (a frame round a window, a
+    rim). No seam and no ends; its faces point away from the path's middle."""
+    P = np.asarray(path, np.float64)
+    n = len(P)
+    T = unit(np.roll(P, -1, 0) - np.roll(P, 1, 0))
+    D = np.asarray(normal, np.float64)
+    D = D / np.linalg.norm(D)
+    B = np.cross(T, D)
+    ph = np.arange(sides) * 2.0 * math.pi / sides
+    verts = (P[:, None, :] + depth_r * np.cos(ph)[None, :, None] * D[None, None, :]
+             + plane_r * np.sin(ph)[None, :, None] * B[:, None, :]).reshape(-1, 3)
+    a, b = np.arange(n)[:, None], np.arange(sides)[None, :]
+    i, j = a * sides + b, a * sides + (b + 1) % sides
+    i2, j2 = ((a + 1) % n) * sides + b, ((a + 1) % n) * sides + (b + 1) % sides
+    quads = np.stack([i, j, j2, i2], -1).reshape(-1, 4)
+    q = verts[quads]
+    out = np.cross(q[:, 1] - q[:, 0], q[:, 3] - q[:, 0])
+    if np.sum(out * (q.mean(1) - P.mean(0))) < 0:
+        quads = quads[:, ::-1]
+    return Geo(verts, quads)
+
+
 def polyline(points, n=32, closed=False):
     """Catmull-Rom resample of control points into n evenly parameterised points."""
     P = np.asarray(points, np.float64)
