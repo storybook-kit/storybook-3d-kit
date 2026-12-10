@@ -354,11 +354,7 @@ def _eye(g, s):
     rafi = child.make_child(coll, "summer", dict(gaze=gaze, head_follow=0.0),
                             dict(eye_open=g("rafi_eye_open", 0.92), lower_lid=g("rafi_lower_lid", 0.38),
                                  brow_raise=g("rafi_brow", 0.3), brow_inner=0.3, smile=0.5, pupil=g("rafi_pupil", 0.46)),
-                            lod=g("rafi_lod", 2), name="Rafi", hair=False)
-    for ob in [o for o in rafi.children_recursive if any(k in o.name for k in (".arm.", ".body", ".tee", ".shorts", ".boot"))]:
-        data = ob.data
-        bpy.data.objects.remove(ob)
-        bpy.data.meshes.remove(data)
+                            lod=g("rafi_lod", 2), name="Rafi", hair=False, head_only=True)
     # his eye mirrors nothing: an eye this size full of sky and meadow goes milky. The dome over it only bends,
     # the film of tear is taken off, and the sparkle is painted on
     dome = kit.mat_clear_glass("h07.cornea", 1.376)
