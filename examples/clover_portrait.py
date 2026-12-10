@@ -8,6 +8,7 @@ import bpy
 import numpy as np
 
 from storybook3d.cast import bee as clover
+from storybook3d.cast import eyes
 from storybook3d import core as kit
 
 BACKDROP_CENTER, BACKDROP_EDGE = "#f3e6c8", "#e9c98a"
@@ -51,15 +52,15 @@ def build(params):
     kit.depth_of_field(cam, near_eye, g("lens_radius", 0.05))
 
     # light: warm key up-left, cool fill right (a quarter of the key, no reflection of its own), rim from behind
-    # at 2.6 x the key, a kicker low on the other side, and an eye light beside the lens for the second sparkle
+    # at 2.6 x the key, a kicker low on the other side; the catchlights are painted on (no lamp linked to the eyes)
     k = g("key", 2600.0)
-    kit.area_light("key", (-8.0, -6.0, 7.0), (0, -0.5, 0.2), 6.0, k * 1.15, (1.0, 0.93, 0.82))
+    key = np.array([-8.0, -6.0, 7.0])
+    kit.area_light("key", tuple(key), (0, -0.5, 0.2), 6.0, k * 1.15, (1.0, 0.93, 0.82))
     kit.area_light("fill", (8.0, -6.0, -0.5), (0, 0, 0), 9.0, k * g("fill", 0.24), (0.80, 0.87, 1.0), glossy=False)
     kit.area_light("rim", (5.0, 8.0, 6.5), (0, 0.5, 0.3), 4.0, k * g("rim", 2.6), (1.0, 0.95, 0.86))
     kit.area_light("kicker", (-7.0, 6.5, 1.0), (0, 0, 0), 4.0, k * g("kicker", 1.2), (1.0, 0.9, 0.78))
-    eye_pos = near_eye.matrix_world.translation
-    kit.area_light("eye light", (cam.location.x + 3.4, cam.location.y, cam.location.z - 2.6), tuple(eye_pos), 1.5,
-                   g("eye_light", 700.0), (1.0, 0.98, 0.95), receivers=clover.eyes_collection(root))
+    eye = np.array(near_eye.matrix_world.translation)
+    eyes.glints(clover.eye_objects(root), np.array(cam.location), key - eye, g("glint_size", 0.17))
 
 
 def key_objects():

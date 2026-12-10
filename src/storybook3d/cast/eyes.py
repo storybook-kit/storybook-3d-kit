@@ -1,0 +1,96 @@
+"""Painted catchlights for the cast's eyes.
+
+A real catchlight is the mirror image of a lamp or of the bright sky in the cornea. A picture-book face draws it: a
+white spot high on each eye toward the light and a smaller one on the far side, the same in both eyes, so the eyes
+read alive under any light. Lighting the eyes instead takes a lamp aimed at them alone, which means light linking,
+and across fresh processes linked lamps gave two different pictures from one build (HONEY-07: 7 of 18).
+
+    made = glints(bee.eye_objects(clover), camera=cam.location, light=sun_dir, size=0.17)
+    made = glints(child.eye_objects(rafi), camera=lens_centre, light=key_dir, size=3.7, lift=0.16)
+
+The big glint sits where a mirror highlight of the light would: on each cornea, where its surface faces halfway
+between the camera and the light. When that is more than `most` degrees off the line to the camera (a light behind
+or beside the face), it is drawn in to `most` degrees, so the glint stays on the eye's face. The small glint sits on
+the other side of the line to the camera, `small_in` times as far from it as the big one (0.8), and `small` times as
+wide (0.42). Glints cast no shadow and are an emission that
+Cycles does not sample as a lamp, so they cost nothing in noise or memory.
+
+A cornea is a sphere about its object's origin (the bee's and the child's both are): its surface faces the
+direction from the origin. Call glints() after the cast is posed and placed, as it reads the corneas' world frames.
+"""
+import math
+
+import bpy
+import numpy as np
+
+from .. import core as kit
+from ..core import unit
+
+WHITE = (1.0, 0.98, 0.94)
+
+
+def material(strength=3.0, color=WHITE):
+    """The glints' white: an emission of `strength` seen as it is whatever the light, and not sampled as a lamp. One
+    material per strength and colour, made once."""
+    name = "kit.glint.{:g}.{}".format(strength, "".join(f"{c:.3f}" for c in color))
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m, N = kit.material(name)
+        white = N.new("ShaderNodeEmission", inputs={"Color": (*color, 1.0), "Strength": strength})
+        N.output(white.outputs[0])
+        m.cycles.emission_sampling = "NONE"
+    return m
+
+
+def spot(cornea, toward, size, mat, name, lift=0.02):
+    """One painted catchlight on `cornea` where its surface faces `toward` (a direction in the cornea's own space):
+    an oval `size` across and `lift` clear of the surface, in the cornea's units, lying along the surface. Returns
+    the object, a child of the cornea."""
+    co = np.empty(len(cornea.data.vertices) * 3)
+    cornea.data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    d = unit(toward)
+    at = co[np.argmax(unit(co) @ d)]
+    near = co[np.linalg.norm(co - at, axis=1) < 1.2 * size]
+    n = np.linalg.svd(near - near.mean(0))[2][2] if len(near) >= 6 else unit(at)     # the surface's normal there
+    n = n if n @ d > 0 else -n
+    oval = kit.uv_sphere((0.5 * size, 0.4 * size, 0.02 * size), 24, 10)
+    ob = oval.to_object(name, None, cornea, mat, matrix=kit.frame(at + n * lift, kit.basis_from(n, (1.0, 0.0, 0.0))))
+    ob.visible_shadow = False
+    return ob
+
+
+def directions(eye, camera, light, most=45.0, small_in=0.8):
+    """The world directions, from an eye's centre, of its big and small glints: (big, small), as glints() places
+    them with the same `most` and `small_in`. eye and camera are world points, light a world direction toward the
+    light. See the module docstring."""
+    v = unit(np.asarray(camera, np.float64) - np.asarray(eye, np.float64))
+    h = unit(v + unit(np.asarray(light, np.float64)))
+    side = h - (h @ v) * v
+    if np.linalg.norm(side) < 1e-9:                         # the light is behind the camera: the glint high on the eye
+        side = np.array([0.0, 0.0, 1.0]) - v[2] * v
+        side = side if np.linalg.norm(side) > 1e-9 else np.array([1.0, 0.0, 0.0])
+    side = unit(side)
+    off = min(math.acos(float(np.clip(h @ v, -1.0, 1.0))), math.radians(most))
+    big = math.cos(off) * v + math.sin(off) * side
+    lo = small_in * off
+    return big, math.cos(lo) * v - math.sin(lo) * side
+
+
+def glints(corneas, camera, light, size, small=0.42, lift=0.02, strength=3.0, most=45.0, small_in=0.8):
+    """A big and a small painted catchlight on each cornea (see the module docstring). corneas: cornea objects
+    (bee.eye_objects or child.eye_objects); camera: the world point the eyes are seen from (the camera, or the lens
+    they are seen through); light: a world direction toward the key light; size: the big glint's width in the
+    cornea's units (about 0.17 for a bee, 3.7 for Rafi); lift: its height above the surface, in the same units;
+    most and small_in: as directions() takes them.
+    Returns the glint objects, two per cornea, named '<cornea>.glint' and '<cornea>.glint.small'."""
+    bpy.context.view_layer.update()                                     # the corneas' world frames, current
+    mat = material(strength)
+    made = []
+    for ob in corneas:
+        M = np.array(ob.matrix_world)
+        R = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)
+        big, lo = directions(M[:3, 3], camera, light, most, small_in)
+        made.append(spot(ob, big @ R, size, mat, f"{ob.name}.glint", lift))
+        made.append(spot(ob, lo @ R, small * size, mat, f"{ob.name}.glint.small", lift))
+    return made

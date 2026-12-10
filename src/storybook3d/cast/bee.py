@@ -24,8 +24,10 @@ Levels of detail: lod 0 is a hero (dense skin, 7,000 hairs per square unit), lod
 the hairs, thicker), lod 2 a crowd bee (three objects: one vertex-coloured mesh, wings, a hint of fuzz) that
 `crowd_source()` also builds as hidden instancing sources for `storybook3d.cast.swarm`.
 
-Objects a shot may need, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus and eye-light targets;
-lod 0 and 1), the collection '<name>.eyes' holding both corneas for light linking, and the empty '<name>.mouth'.
+Objects a shot may need, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus targets, and where
+storybook3d.cast.eyes.glints paints her catchlights; lod 0 and 1), the collection '<name>.eyes' holding both corneas,
+and the empty '<name>.mouth'. Paint catchlights rather than light the eyes with a lamp linked to '<name>.eyes': linked
+lamps gave two different pictures from one build across fresh processes.
 Helpers for a shot: eye_objects(root), eyes_collection(root), mouth_point(root), body_point(root, part, local),
 nectar_drop(collection, a, b) (the drop passed mouth to mouth), rig(root), surface_basis(normal, yaw, heading).
 
@@ -1411,7 +1413,8 @@ def eye_objects(root):
 
 
 def eyes_collection(root):
-    """The collection holding both corneas: the receiver collection for an eye light."""
+    """The collection holding both corneas. (It was the receiver collection for a linked eye light; paint catchlights
+    with storybook3d.cast.eyes.glints instead, since linked lamps are not deterministic across processes.)"""
     return bpy.data.collections[f"{root.name}.eyes"]
 
 

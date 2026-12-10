@@ -1934,9 +1934,11 @@ def make_child(collection, outfit="summer", pose="stand", expression="gentle_smi
     lod         0 far off, 1 a figure in a spread, 2 a face close-up: meshing steps and hair counts (see LOD).
     seed        everything random (hair, brows, lashes).
 
-    Objects of note, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus and eye-light targets),
-    '<name>.head', '<name>.hair', and the collection '<name>.eyes' holding both corneas and the tear film over
-    each (the film is what shows a catchlight): the receiver collection for an eye light.
+    Objects of note, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus targets, and where
+    storybook3d.cast.eyes.glints paints his catchlights), '<name>.head', '<name>.hair', and the collection
+    '<name>.eyes' holding both corneas and the tear film over each (the film is what shows a real catchlight).
+    Paint catchlights rather than light the eyes with a lamp linked to '<name>.eyes': linked lamps gave two
+    different pictures from one build across fresh processes.
     frame_matrix(root, "grip_R") gives the world frame of what a hand holds; place_in_hand() puts a prop there.
     """
     pose = {**DEFAULT_POSE, **(named_pose(pose) if isinstance(pose, str) else (pose or {}))}
@@ -2010,7 +2012,9 @@ def eye_objects(root):
 
 
 def eyes_collection(root):
-    """The collection holding both corneas and their tear films: the receiver collection for an eye light."""
+    """The collection holding both corneas and their tear films. (It was the receiver collection for a linked eye
+    light; paint catchlights with storybook3d.cast.eyes.glints instead, since linked lamps are not deterministic
+    across processes.)"""
     return bpy.data.collections[f"{root.name}.eyes"]
 
 
