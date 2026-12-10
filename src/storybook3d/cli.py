@@ -91,7 +91,7 @@ def _params(sets):
     for kv in sets:
         key, eq, raw = kv.partition("=")
         if not eq:
-            raise ValueError(f"--set {kv!r}: write it as key=value")
+            raise ValueError(f"--set {kv}: write it as key=value")
         try:
             params[key] = _value(raw)
         except json.JSONDecodeError as e:
@@ -190,9 +190,9 @@ def load_shot(path):
 
 
 class CannotRun(Exception):
-    """A command could not do its work: the shot added no camera, a record's shot or sources are missing or have
-    changed, or a render it started failed. The message says why; it is empty when a failed render has already
-    printed the reason."""
+    """A command could not do its work: a shot parameter is malformed, the shot added no camera, a record's shot or
+    sources are missing or have changed, or a render it started failed. The message says why; it is empty when a
+    failed render has already printed the reason. Every command exits 2 for it."""
 
 
 class Built(NamedTuple):
@@ -217,7 +217,12 @@ def _build(shot, width=None, height=None, samples=None, sets=(), hide=()):
 
     from . import scenehash
 
-    params = _params(sets)                                          # a bad --set stops here, before anything is built
+    # The values are parsed twice: at the command line (_set_arg), so a bad --set stops the command before it starts,
+    # and here, for a caller of render() or build() that passes `sets` itself. Both stop before anything is built.
+    try:
+        params = _params(sets)
+    except ValueError as e:
+        raise CannotRun(str(e)) from None
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -290,8 +295,8 @@ def render(shot, out, *, width=None, height=None, scale=1.0, crop=None, samples=
     debugging aid: tools/deliver.py refuses such a page). `cli` names the command in the
     record, and `versions` ({package: version}) adds the caller's own packages to the record's versions. The layout
     and picture problems and the linked lamps are printed to stderr before the render starts, since a full-size
-    render takes minutes. Raises CannotRun when the shot adds no camera, and ValueError when `versions` names a
-    package the record already holds."""
+    render takes minutes. Raises CannotRun when a `sets` entry is malformed (naming its key) or the shot adds no
+    camera, and ValueError when `versions` names a package the record already holds."""
     import bpy
 
     from . import __version__, canon
@@ -455,7 +460,8 @@ def build(shot, *, width=None, height=None, samples=None, sets=()):
     key object's box on the canvas, the layout problems and the shot's picture problems), the linked lamps, the build
     time and the peak memory. "parts" adds what render does not record: what each datablock contributes to
     build_sha256 ({"object:<name>": sha256, "material:<name>": ...}, from scenehash.scene_digest), so two builds
-    can be diffed part by part. The options are render's. Raises CannotRun when the shot adds no camera."""
+    can be diffed part by part. The options are render's. Raises CannotRun when a `sets` entry is malformed (naming
+    its key) or the shot adds no camera."""
     import bpy
 
     b = _build(shot, width, height, samples, sets)

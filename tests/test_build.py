@@ -298,6 +298,22 @@ class SetValues(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "key=value"):
             cli._params(["colors"])
 
+    def test_the_functions_say_they_cannot_run(self):
+        # render() and build() called with `sets` of their own raise CannotRun, which every command exits 2 for, not
+        # the ValueError a failing shot would raise.
+        said = call(f"out = []\n"
+                    f"for f in (lambda s: cli.render({SHOT!r}, 'unused.png', sets=s), "
+                    f"lambda s: cli.build({SHOT!r}, sets=s)):\n"
+                    "    for s in (['colors={sky: blue}'], ['colors']):\n"
+                    "        try:\n            f(s)\n"
+                    "        except cli.CannotRun as e:\n            out.append(str(e))\n"
+                    "print(json.dumps(out))")
+        self.assertEqual(len(said), 4)
+        for line in said:
+            self.assertTrue(line.startswith("--set colors"), line)
+        self.assertIn("is not JSON", said[0])
+        self.assertIn("key=value", said[1])
+
     def test_the_command_stops_before_it_builds(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
