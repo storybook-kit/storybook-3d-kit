@@ -119,7 +119,7 @@ class ShadeLift(unittest.TestCase):
     def test_refuses_an_amount_not_above_zero(self):
         twig = bpy.data.materials["lift-test tree.twig"]
         for amount in (0.0, -0.2):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "^shade_lift: amount must be above 0"):
                 light.shade_lift(twig, amount)
 
     def test_refuses_a_material_with_no_principled_bsdf(self):
@@ -127,7 +127,7 @@ class ShadeLift(unittest.TestCase):
         N.output(N.new("ShaderNodeEmission").outputs[0])
         twig = bpy.data.materials["lift-test tree.twig"]
         before = twig.cycles.emission_sampling
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "^shade_lift: material 'lift-test.emission' has no Principled BSDF"):
             light.shade_lift([twig, flat], 0.3)
         self.assertEqual(twig.cycles.emission_sampling, before)          # nothing was changed
 

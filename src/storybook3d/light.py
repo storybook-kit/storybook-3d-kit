@@ -213,7 +213,7 @@ def shade_lift(targets, amount):
     TypeError for a target of another kind. Returns the materials lifted."""
     if not amount > 0.0:
         raise ValueError(f"shade_lift: amount must be above 0, not {amount}")
-    return shading.lift(_materials(targets), amount)
+    return shading.lift(_materials(targets), amount, who="shade_lift")
 
 
 # ------------------------------------------------------------------------------------------------- lamps a page aims

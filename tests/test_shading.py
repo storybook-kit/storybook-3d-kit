@@ -98,8 +98,14 @@ class BuiltMaterials(unittest.TestCase):
         self.assertAlmostEqual(node(m, "ShaderNodeBsdfPrincipled").inputs["Emission Strength"].default_value, 0.3,
                                places=6)
         self.assertEqual(m.cycles.emission_sampling, "NONE")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "^lift: amount must be above 0"):
             shading.lift([m], 0.0)
+        flat, N = kit.material("shading-test.lift.flat")
+        N.output(N.new("ShaderNodeEmission").outputs[0])
+        with self.assertRaisesRegex(ValueError, "^lift: material 'shading-test.lift.flat' has no Principled BSDF"):
+            shading.lift([flat], 0.3)
+        with self.assertRaisesRegex(ValueError, "^glow: material 'shading-test.lift.flat'"):
+            shading.lift([flat], 0.3, who="glow")
 
 
 class PaintedShadow(unittest.TestCase):

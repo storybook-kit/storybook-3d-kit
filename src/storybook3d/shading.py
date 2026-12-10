@@ -127,7 +127,7 @@ def _feed(tree, source, socket):
         socket.default_value = tuple(v)[:len(socket.default_value)] if hasattr(v, "__len__") else v
 
 
-def lift(materials, amount):
+def lift(materials, amount, who="lift"):
     """A painter's lift for something that sits in shade and must still read: every Principled BSDF in the
     materials emits its own base colour (what is linked into its base colour, when something is) at `amount` times
     that colour, as a broad bounce of light would show it. amount, above 0: the emission strength, a share of the
@@ -139,13 +139,14 @@ def lift(materials, amount):
     to it; its own glow is then not sampled as a light either. Each material is changed in place, so every object
     that uses it lifts, and a second call adds to the first (two lifts of 0.2 make one of 0.4). Raises ValueError,
     before changing anything, for an amount not above 0 or a material with no Principled BSDF in its node tree (node
-    groups are not searched). Returns the materials, as a list. light.shade_lift takes objects and collections."""
+    groups are not searched); `who` begins the message (a caller's own name). Returns the materials, as a list.
+    light.shade_lift takes objects and collections."""
     mats = list(materials)
     if not amount > 0.0:
-        raise ValueError(f"lift: amount must be above 0, not {amount}")
+        raise ValueError(f"{who}: amount must be above 0, not {amount}")
     for m in mats:
         if not (m.node_tree and any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes)):
-            raise ValueError(f"lift: material '{m.name}' has no Principled BSDF to lift")
+            raise ValueError(f"{who}: material '{m.name}' has no Principled BSDF to lift")
     for m in mats:
         tree = m.node_tree
         for n in [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]:
