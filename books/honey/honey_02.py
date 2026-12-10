@@ -53,10 +53,7 @@ _key = {}
 # what the last build placed (the camera, the crowd counts, where the Queen and Clover stand), as plain numbers and
 # tuples: for layout checks without a render. build() clears both.
 STATS = {}
-# This page's spot levels were set by eye when a spot was taken to give on its axis what a disc lamp of a pi-th of
-# its power gives. It gives what one of a quarter gives (light.spot), so each spot asks for pi / 4 of its level and
-# the picture stays as it was set.
-SPOT = math.pi / 4
+SPOT = math.pi / 4                                                   # calibrates this page's spot levels: see _spot
 
 
 @dataclass
@@ -88,6 +85,13 @@ class _Spread:
     crowd_mats: dict = field(default_factory=dict)
     n_far: int = 0
     n_near: int = 0
+
+
+def _spot(name, at, to, colour, level, **kw):
+    """A spot lamp (light.spot) at the level this page set for it by eye. The levels were set when a spot was taken
+    to give on its axis what a disc lamp of a pi-th of its power gives; it gives what one of a quarter gives, so each
+    asks for SPOT (pi / 4) of its level and the picture stays as it was set. kw: as light.spot takes them."""
+    return light.spot(name, at, to, colour, studio=SPOT * level, **kw)
 
 
 def _layout(g):
@@ -380,14 +384,13 @@ def _lighting(view, g, s):
         # the trunk, and a little cool sky from in front. Their cones end at the edge of the cut-away, so that hardly
         # any of this light goes on into the open hollow.
         mouth, unit = s.entrance["mouth"], s.unit
-        light.spot("bark.sun", mouth + np.array([-95.0, -60.0, 42.0]) * unit, mouth + np.array([0.0, 0.0, -8.0]) * unit,
-                   dawn, studio=SPOT * g("bark_sun", 0.62), cone=22.0, soft=17.0 * unit, blend=0.8)
+        _spot("bark.sun", mouth + np.array([-95.0, -60.0, 42.0]) * unit, mouth + np.array([0.0, 0.0, -8.0]) * unit,
+              dawn, g("bark_sun", 0.62), cone=22.0, soft=17.0 * unit, blend=0.8)
         low = mouth + np.array([-3.0, 0.0, -62.0]) * unit
-        light.spot("bark.low", low + np.array([-90.0, -70.0, 20.0]) * unit, low, dawn, studio=SPOT * g("bark_low", 0.5),
-                   cone=24.0, soft=17.0 * unit, blend=0.6)
-        light.spot("bark.sky", mouth + np.array([10.0, -120.0, -20.0]) * unit, mouth + np.array([0.0, 0.0, -30.0]) * unit,
-                   (0.80, 0.86, 1.0), studio=SPOT * g("bark_sky", 0.12), cone=34.0, soft=40.0 * unit, blend=0.5,
-                   glossy=False)
+        _spot("bark.low", low + np.array([-90.0, -70.0, 20.0]) * unit, low, dawn, g("bark_low", 0.5), cone=24.0,
+              soft=17.0 * unit, blend=0.6)
+        _spot("bark.sky", mouth + np.array([10.0, -120.0, -20.0]) * unit, mouth + np.array([0.0, 0.0, -30.0]) * unit,
+              (0.80, 0.86, 1.0), g("bark_sky", 0.12), cone=34.0, soft=40.0 * unit, blend=0.5, glossy=False)
 
     # ---- the Queen's comb: a warm key from the upper left whose cone holds the comb and no more, a narrower pool
     # inside it on the court (the eye goes there), a lamp raking down the face from above that picks out every
@@ -402,13 +405,13 @@ def _lighting(view, g, s):
                 ("court.fill", (42.0, -70.0, -34.0), g("court_fill", 0.06), (1.0, 0.60, 0.30), 34.0, 30.0, 0.5, False),
                 ("court.top", (8.0, -30.0, 72.0), g("court_top", 0.30), (1.0, 0.80, 0.54), 37.0, 12.0, 0.5, True),
                 ("court.back", (24.0, 66.0, 30.0), g("court_back", 0.26), (1.0, 0.62, 0.26), 36.0, 20.0, 0.5, True)):
-            light.spot(name, q + d, q + [0.0, 0.0, -1.0], colour, studio=SPOT * lamp_level, cone=cone, soft=soft,
-                       blend=blend, glossy=gloss)
-        light.spot("court.cells", q + kit.unit(view.eye - q) * 110.0, q, (1.0, 0.86, 0.66),
-                   studio=SPOT * g("court_cells", 0.10), cone=24.0, soft=7.0, blend=0.5, glossy=False)
+            _spot(name, q + d, q + [0.0, 0.0, -1.0], colour, lamp_level, cone=cone, soft=soft, blend=blend,
+                  glossy=gloss)
+        _spot("court.cells", q + kit.unit(view.eye - q) * 110.0, q, (1.0, 0.86, 0.66), g("court_cells", 0.10),
+              cone=24.0, soft=7.0, blend=0.5, glossy=False)
         if s.queen is not None:
-            light.spot("queen.key", q + [-34.0, -40.0, 58.0], q, (1.0, 0.92, 0.76), studio=SPOT * g("queen_key", 0.35),
-                       cone=12.0, soft=6.0, blend=0.7)
+            _spot("queen.key", q + [-34.0, -40.0, 58.0], q, (1.0, 0.92, 0.76), g("queen_key", 0.35), cone=12.0,
+                  soft=6.0, blend=0.7)
 
     # ---- Clover: the hive's glow on her face from the front right, the dawn behind her from the entrance, a glint
     # in each eye, and a broad faint fill from below (the only one of the four that reaches the Queen's comb, at
@@ -429,8 +432,8 @@ def _lighting(view, g, s):
                 ("clover.eye", (9.0, -44.0, 13.0), face, 45.4, g("clover_eye", 0.14), (1.0, 0.98, 0.95), 2.5,
                  2.0 * c_size)):
             reach, soft = reach * c_size, soft * c_size
-            light.spot(name, to + kit.unit(d) * reach, to, colour, studio=SPOT * lamp_level,
-                       cone=2.0 * math.degrees(math.atan((within + soft) / reach)), soft=soft, blend=0.1)
+            _spot(name, to + kit.unit(d) * reach, to, colour, lamp_level,
+                  cone=2.0 * math.degrees(math.atan((within + soft) / reach)), soft=soft, blend=0.1)
         light.lamp("clover.fill", c + np.array([-18.0, -30.0, -8.0]) * c_size, c, (1.0, 0.62, 0.32), size=30.0 * c_size,
                    studio=g("clover_fill", 0.10), glossy=False)
 
