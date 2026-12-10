@@ -15,8 +15,12 @@ the other side of the line to the camera, `small_in` times as far from it as the
 wide (0.42). Glints cast no shadow and are an emission that
 Cycles does not sample as a lamp, so they cost nothing in noise or memory.
 
+A page that wants its glints somewhere else (from a light that is not one direction, or the same place in every
+eye of a crowd) aims them itself with aimed_glints(), which takes a function of each cornea's outward axis and centre.
+
 A cornea is a sphere about its object's origin (the bee's and the child's both are): its surface faces the
-direction from the origin. Call glints() after the cast is posed and placed, as it reads the corneas' world frames.
+direction from the origin. Call glints() or aimed_glints() after the cast is posed and placed, as they read the
+corneas' world frames.
 """
 import math
 
@@ -29,10 +33,14 @@ from ..core import unit
 WHITE = (1.0, 0.98, 0.94)
 
 
-def material(strength=3.0, color=WHITE):
+def material(strength=3.0, color=WHITE, name=None):
     """The glints' white: an emission of `strength` seen as it is whatever the light, and not sampled as a lamp. One
-    material per strength and colour, made once."""
-    name = "kit.glint.{:g}.{}".format(strength, "".join(f"{c:.3f}" for c in color))
+    material per strength and colour, made once, named 'kit.glint.<strength>.<colour>' or `name`, and returned
+    again when asked for again. Raises ValueError when a material called `name` is already made and is not an
+    emission of this strength and colour."""
+    if name is not None and bpy.data.materials.get(name) is not None:
+        _same_glint(bpy.data.materials[name], strength, color)
+    name = name or "kit.glint.{:g}.{}".format(strength, "".join(f"{c:.3f}" for c in color))
     m = bpy.data.materials.get(name)
     if m is None:
         m, N = kit.material(name)
@@ -40,6 +48,17 @@ def material(strength=3.0, color=WHITE):
         N.output(white.outputs[0])
         m.cycles.emission_sampling = "NONE"
     return m
+
+
+def _same_glint(m, strength, color):
+    """Raise ValueError unless material m is one emission of `strength` and `color` (to float32's precision)."""
+    em = [n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeEmission"] if m.node_tree else []
+    if len(em) != 1:
+        raise ValueError(f"eyes.material: '{m.name}' is already made, and is not a glint's emission")
+    have_s, have_c = em[0].inputs["Strength"].default_value, tuple(em[0].inputs["Color"].default_value)[:3]
+    if abs(have_s - strength) > 1e-6 * max(1.0, abs(strength)) or any(abs(a - b) > 1e-6 for a, b in zip(have_c, color)):
+        raise ValueError(f"eyes.material: '{m.name}' is already made with strength {have_s:g} and colour "
+                         f"{tuple(round(c, 4) for c in have_c)}, not {strength:g} and {tuple(color)}")
 
 
 def spot(cornea, toward, size, mat, name, lift=0.02):
@@ -93,4 +112,21 @@ def glints(corneas, camera, light, size, small=0.42, lift=0.02, strength=3.0, mo
         big, lo = directions(M[:3, 3], camera, light, most, small_in)
         made.append(spot(ob, big @ R, size, mat, f"{ob.name}.glint", lift))
         made.append(spot(ob, lo @ R, small * size, mat, f"{ob.name}.glint.small", lift))
+    return made
+
+
+def aimed_glints(corneas, aim, size, mat, small=0.42, lift=0.02, name="glint"):
+    """Two painted glints on each cornea, aimed by the caller instead of from a camera and a light (glints): aim(out,
+    at) gives the world directions of the big glint and the small one, neither needing unit length, for a cornea
+    whose outward axis is `out` (world, unit length) and whose centre is `at`. The small one is `small` times as
+    wide. Both are in material `mat` (material()), `lift` off the surface (spot), and named '<cornea>.<name>' and
+    '<cornea>.<name>.small'. Returns them, two per cornea in the corneas' order."""
+    bpy.context.view_layer.update()                                     # the corneas' world frames, current
+    made = []
+    for ob in corneas:
+        M = np.array(ob.matrix_world)
+        R = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)
+        big, lo = aim(R[:, 2], M[:3, 3].copy())
+        made.append(spot(ob, unit(big) @ R, size, mat, f"{ob.name}.{name}", lift))
+        made.append(spot(ob, unit(lo) @ R, small * size, mat, f"{ob.name}.{name}.small", lift))
     return made

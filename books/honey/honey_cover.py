@@ -122,20 +122,6 @@ def _proxy(name, points):
     return ob
 
 
-def _glints(corneas, aim, size, lift, material):
-    """The white glint in each eye, painted on (eyes.spot): one high and toward the sun, a small one low on the other
-    side, the same in both eyes. aim(out) gives the two directions (world) for an eye whose outward axis is `out`.
-    The cover aims them itself: eyes.glints, from the sun and the lens, would put them 5 to 36 degrees elsewhere."""
-    made = []
-    for ob in corneas:
-        Rc = np.array(ob.matrix_world)[:3, :3]
-        Rc = Rc / np.linalg.norm(Rc, axis=0)
-        hi, lo = aim(Rc[:, 2])
-        made.append(eyes.spot(ob, unit(hi) @ Rc, size, material, f"{ob.name}.glint", lift))
-        made.append(eyes.spot(ob, unit(lo) @ Rc, 0.42 * size, material, f"{ob.name}.glint.small", lift))
-    return made
-
-
 def _bee_light(g, key, root, sun, rim=1.0, fill=1.0):
     """The light a bee carries with her: a warm rim from behind on the side away from the sun, and the lawn's soft
     light from below in front, each a small disc lamp the camera does not see, its strength in the sun lamp's units
@@ -390,9 +376,10 @@ class _Cover:
             self.focus, self.focus_on = depth, who
 
 
-def _glint_aim(out):
-    """The two glints of an eye whose outward axis is `out` (world): one high and toward the sun, a small one low on
-    the other side (_glints)."""
+def _glint_aim(out, at):
+    """The two glints of an eye whose outward axis is `out` (world), for eyes.aimed_glints: one high and toward the
+    sun, a small one low on the other side, the same in both eyes. The cover aims them itself: eyes.glints, from the
+    sun and the lens, would put them 5 to 36 degrees elsewhere."""
     return 0.9 * out - 0.6 * FWD + 0.7 * UP - 0.35 * RT, 0.9 * out - 0.6 * FWD - 0.55 * UP + 0.3 * RT
 
 
@@ -450,7 +437,7 @@ def _clover(g, c):
     c_eyes = bee.eye_objects(clover)
     face_at = _bee_light(g, "clover", clover, c.sun)
     c.take_focus(float(face_at[1] - eye[1]) + g("focus_bias", 0.25), "Clover")
-    _glints(c_eyes, _glint_aim, g("glint_size", 0.18), 0.02, c.glint)
+    eyes.aimed_glints(c_eyes, _glint_aim, g("glint_size", 0.18), c.glint)
     _key.update({"Clover": clover, "Clover's face": c_eyes, "the pollen pellets": bpy.data.objects["Clover.pellets"],
                  "the curl": _proxy("key.curl", loop)})
     curl = st.pixel(loop)[0]
@@ -479,7 +466,7 @@ def _marigold(g, c):
     bpy.context.view_layer.update()
     m_eyes = bee.eye_objects(marigold)
     m_face = _bee_light(g, "marigold", marigold, c.sun)
-    _glints(m_eyes, _glint_aim, g("glint_size", 0.18), 0.02, c.glint)           # in her own units: they shrink with her
+    eyes.aimed_glints(m_eyes, _glint_aim, g("glint_size", 0.18), c.glint)      # in her own units: they shrink with her
     _key.update({"Marigold": marigold, "Marigold's face": m_eyes})
     STATS.update({"marigold depth": d_m, "marigold scale": round(s_m, 3), "marigold face": _px(st.pixel(m_face)[0]),
                   "marigold ppu": round(st.ppu(d_m), 1)})

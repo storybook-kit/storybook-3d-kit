@@ -44,7 +44,13 @@ uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "com
 .venv/bin/storybook3d repeat examples/clover_portrait.py             # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?
 make verify
+make pages                                # each delivered page builds to its delivered build_sha256
 ```
+
+`make pages` builds every page in `books/honey/builds.json` and compares its `build_sha256` with the one the page was
+delivered with (`tools/pages.py`; `tools/q .venv/bin/python tools/pages.py books/honey/builds.json HONEY-07` checks
+one page). It exits 1 when a page differs or does not build. Each build needs about a gigabyte, so it is not part of
+`make verify`.
 
 From a release: download the wheel and the requirements file, check both against the sha256 printed in the
 release, then
@@ -148,7 +154,12 @@ poses, expressions and crowds (`bee.py`, `swarm.py`), Rafi the five-year-old boy
 magnifying glass and apple (`props.py`), the hive and its comb (`hive.py`), a cut-away of it staged for one camera
 (`cutaway.py`) and the trunk the cut leaves standing, with the entrance and its guards (`trunk.py`), the wildflower
 garden, the old apple tree in three seasons and the small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`),
-with light by time of day (`light.py`). `books/honey/SHOTS.md` plans the book's fifteen spreads.
+with light by time of day (`light.py`). For a page that comes closer than the garden's plants, `flora.clover_ball`
+builds a white clover head floret by floret (its look a `flora.CloverBall`), `bee.feet_on` stands a bee's feet on
+it, `bee.grains` makes loose pollen and `bee.dust_on` shakes it onto the head, `eyes.aimed_glints` paints
+catchlights where the page aims them, and `core.mat_clear_glass` is the clear glass of a lens or of a dome over an
+eye. `books/honey/SHOTS.md` plans the book's fifteen spreads, and `books/honey/` holds the
+finished pages' shot modules.
 
 ## Layout
 
@@ -157,10 +168,12 @@ src/storybook3d/      the package: core geometry and materials, frame, layout, s
 src/storybook3d/cast/ characters
 src/storybook3d/sets/ places and plants
 examples/             one shot per part of the kit
-books/honey/          the sample book's shot plan (SHOTS.md), and a shot module for each page as it is finished
+books/honey/          the sample book's shot plan (SHOTS.md), a shot module for each page as it is finished, and
+                      builds.json, each delivered page's build_sha256
 tests/                the rules, the words band, camera mapping, and a build-render-verify round trip
 tools/                release (wheel, hashed requirements, release.json), deliver (pages for the sample books),
-                      bench, wheelcheck, canon, q (an optional machine-wide queue for heavy work)
+                      pages (each delivered page builds as delivered), bench, wheelcheck, canon, q (an optional
+                      machine-wide queue for heavy work)
 comparison/           the same bee and garden in Blender, three.js, SDF raymarching and Mitsuba
 docs/                 KIT.md (kit rules), COMPARISON.md (why Cycles), AGENT_BRIEF.md (brief for asset builders)
 ```

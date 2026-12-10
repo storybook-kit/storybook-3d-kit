@@ -203,6 +203,15 @@ def fib_sphere(n):
     return np.stack([r * np.cos(a), r * np.sin(a), z], 1)
 
 
+def height_on(geo, xy, reach):
+    """The top of a Geo over the point xy = (x, y) of its own space: the highest vertex within `reach` of it across
+    (in x and y), or, with none that close, the height of the nearest one. Where a foot or a mouth meets a lumpy
+    surface built as a Geo (a flower head)."""
+    d = np.hypot(geo.verts[:, 0] - xy[0], geo.verts[:, 1] - xy[1])
+    near = geo.verts[d < reach, 2]
+    return float(near.max()) if len(near) else float(geo.verts[np.argmin(d), 2])
+
+
 def uv_sphere(radii=1.0, segments=24, rings=12):
     r = np.broadcast_to(np.asarray(radii, np.float64), (3,))
     th = np.linspace(0, np.pi, rings + 1)[1:-1]
@@ -722,6 +731,36 @@ def mat_cornea(name, ior=1.42):
     lp = N.new("ShaderNodeLightPath")
     through = N.math("MAXIMUM", lp.outputs["Is Shadow Ray"], lp.outputs["Is Diffuse Ray"])
     N.output(N.new("ShaderNodeMixShader", inputs={0: through, 1: glass.outputs[0], 2: clear.outputs[0]}).outputs[0])
+    return m
+
+
+def mat_clear_glass(name, ior=1.45, mirror=None, mirror_rise=None):
+    """Clear glass that bends what is behind it for the camera's rays and lets light, shadow and diffuse rays straight
+    through, so what is under or behind it stays lit: a lens, or a dome over an eye. ior: its index of refraction,
+    1.45 by default (glass; an eye's cornea is about 1.376). How much of a true glass's mirror it keeps (a reflection
+    of the sky can veil what is seen through it):
+      neither given     none: a Refraction BSDF alone;
+      mirror            that share everywhere, 0 none to 1 all (a Glass BSDF mixed in by it);
+      mirror_rise       (y0, y1) in the object's own units: none where its own Y is below y0, rising smoothly to all
+                        at y1, so only one side of a lens catches the sky.
+    Raises ValueError when both are given, and for a mirror outside 0 to 1."""
+    if mirror is not None and mirror_rise is not None:
+        raise ValueError("mat_clear_glass: give mirror or mirror_rise, not both")
+    if mirror is not None and not 0.0 <= mirror <= 1.0:
+        raise ValueError(f"mat_clear_glass: mirror {mirror} is outside 0 to 1")
+    m, N = material(name)
+    bend = N.new("ShaderNodeBsdfRefraction", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
+    seen = bend.outputs[0]
+    if mirror is not None or mirror_rise is not None:
+        glass = N.new("ShaderNodeBsdfGlass", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
+        if mirror_rise is not None:
+            y = N.new("ShaderNodeSeparateXYZ", inputs={0: N.new("ShaderNodeTexCoord").outputs["Object"]}).outputs["Y"]
+            mirror = N.smooth(y, mirror_rise[0], mirror_rise[1])
+        seen = N.new("ShaderNodeMixShader", inputs={0: mirror, 1: seen, 2: glass.outputs[0]}).outputs[0]
+    clear = N.new("ShaderNodeBsdfTransparent", inputs={"Color": (1, 1, 1, 1)})
+    lp = N.new("ShaderNodeLightPath")
+    through = N.math("MAXIMUM", lp.outputs["Is Shadow Ray"], lp.outputs["Is Diffuse Ray"])
+    N.output(N.new("ShaderNodeMixShader", inputs={0: through, 1: seen, 2: clear.outputs[0]}).outputs[0])
     return m
 
 

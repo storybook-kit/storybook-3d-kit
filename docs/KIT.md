@@ -8,19 +8,23 @@ and seeded generators, and every render carries a record that lets anyone reprod
 
 | Path | Holds |
 |---|---|
-| `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets), hair curves, instancing, shader-node helpers, materials, lights, cameras, worlds, quality settings; helpers for built things (`mesh_points`, `with_children`, `swell`) |
+| `src/storybook3d/core.py` | colour, geometry (`Geo`, tubes, sheets, distance fields meshed by surface nets; `height_on`, the top of a Geo over a point), hair curves, instancing, shader-node helpers, materials (`mat_clear_glass`: a lens or an eye's dome that bends the camera's rays, lets light and shadow through, and keeps as much of a mirror as asked), lights, cameras, worlds, quality settings; helpers for built things (`mesh_points`, `with_children`, `swell`) |
 | `src/storybook3d/frame.py` | compose in canvas pixels: `to_world(px, py, depth)`, `on_plane(px, py, z)`, `to_pixel`, `depth_for(length, pixels)`; `Level`, a level camera as plain numbers (`point`, `pixel`, `on_ground`, `camera()`) |
 | `src/storybook3d/layout.py` | the spread canvas (fold strip, words band, edge margin) and `check()` of key objects against it |
 | `src/storybook3d/scenehash.py` | deep hash of a built scene (topology order, attributes, node trees, lights, and each image a node uses by its pixels, size, channels, colour space and file path); `--parts` to diff two builds |
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
 | `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands, and the same four as functions (`render`, `build`, `verify`, `repeat`) that return the record or report, for a command built on this one, which takes render's flags with `add_render_args(parser)` and `render_kwargs(args)`, and `--set` alone with `add_set_arg(parser)` |
-| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`; `bee.placed` says where a bee will stand before she is built and `bee.stretched` how lengthening moves her, a built bee can have her tail bent, be lengthened, have milky wings or no fuzz, and `antenna_loop` finds her curl and `pack_pellets` beds grains in her pellets), crowds and rings of bees (`swarm.py`; `court_layout` places the Queen's court from numbers, `court` builds it), and `eyes.py`, the painted catchlights both use |
-| `src/storybook3d/sets/` | places and props (`flora.py`, `garden.py`, `apple_tree.py`, `hive.py`), `cutaway.py`, a hive cut-away staged for one level camera (the comb it sees and the crowd on it), and `trunk.py`, the trunk at the cut (the bark the cut leaves standing, the entrance through it and its guards) |
+| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`; `bee.placed` says where a bee will stand before she is built and `bee.stretched` how lengthening moves her, a built bee can have her tail bent, be lengthened, have milky wings or no fuzz, and `antenna_loop` finds her curl and `pack_pellets` beds grains in her pellets; `grains` is loose pollen, `dust_on` shakes it onto a flower head's crown and `feet_on` stands her feet on the head), crowds and rings of bees (`swarm.py`; `court_layout` places the Queen's court from numbers, `court` builds it), and `eyes.py`, the painted catchlights both use (`glints` aims them from a camera and a light, `aimed_glints` where the page aims them) |
+| `src/storybook3d/sets/` | places and props (`flora.py`, with a white clover head for a close look built floret by floret, `clover_ball` and `clover_floret`, shaped by `CloverBall` and `FloretShape`; `garden.py`, `apple_tree.py`, `hive.py`), `cutaway.py`, a hive cut-away staged for one level camera (the comb it sees and the crowd on it), and `trunk.py`, the trunk at the cut (the bark the cut leaves standing, the entrance through it and its guards) |
 | `src/storybook3d/light.py` | lighting presets by time of day and place, and the sky; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade (it gathers the materials for `shading.lift`) |
 | `src/storybook3d/shading.py` | changing built materials in place (`darken`, `scale_subsurface`, `rescale_materials`, `lift`, `shade_by`), and painted shadow where no lamp may throw it (`Occluder`, `Silhouette`, `shadow_share`, `paint_dark`, `shade_under`) |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
-| `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page |
+| `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page, each built in named stages (`STAGES`; `--set <stage>=0` leaves one out); `builds.json`, the `build_sha256` each page was delivered with, which `make pages` (`tools/pages.py`) builds every page against, exiting 1 on a difference |
+| `books/honey/honey_cover.py` | the cover: Clover flying at the reader over the clover, Marigold among the lavender, Rafi far off with his glass |
+| `books/honey/honey_01.py` | HONEY-01: Rafi crouched in the clover holding out his glass, and in its lens a clover head with Clover on it, a larger model that only the glass shows |
+| `books/honey/honey_02.py` | HONEY-02: the cut-away hollow in the apple tree at dawn, Clover on the left page and the Queen's court on the right |
+| `books/honey/honey_07.py` | HONEY-07: Clover on a clover head at a bee's eye level, and Rafi's eye, enlarged in his glass, looking at her |
 
 ## Rules for kit code
 
@@ -54,6 +58,7 @@ tools/q .venv/bin/storybook3d render <shot.py> --out c.png --crop 2200,500,600,4
 .venv/bin/storybook3d build <shot.py> [--set key=value]                    # build only: boxes, problems, hash
 tools/q .venv/bin/storybook3d verify page.json                              # render again, compare hashes
 tools/q .venv/bin/storybook3d repeat <shot.py>                              # 5 small renders in new processes agree?
+make pages                                                 # each delivered page builds to its delivered build_sha256
 .venv/bin/python -m storybook3d.wordsband page.png [--where bottom] [--overlay mask.png]   # words band calm?
 ```
 

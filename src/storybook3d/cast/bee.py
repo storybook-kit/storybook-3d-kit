@@ -31,8 +31,10 @@ light the eyes with a lamp linked to '<name>.eyes': linked lamps gave two differ
 fresh processes.
 Helpers for a shot: eye_objects(root), eyes_collection(root), mouth_point(root), body_point(root, part, local),
 nectar_drop(collection, a, b) (the drop passed mouth to mouth), rig(root), world_matrix(root), surface_basis(normal,
-yaw, heading), placed(...) (where make_bee would put a bee, without building her) and stretched(rig, along) (a rig
-as lengthen would leave it).
+yaw, heading), placed(...) (where make_bee would put a bee, without building her), stretched(rig, along) (a rig
+as lengthen would leave it), antenna_loop(root) (her curl), pack_pellets(root, collection, grains) (grains bedded in
+her pellets), grains(points, rng, size) (loose pollen), dust_on(head, count, rng, size) (pollen shaken onto a flower
+head's crown) and feet_on(surface, basis, feet, sink, reach) (leg targets that stand her feet on a lumpy surface).
 Changing a built bee, each once and in this order: bend_tail(root, start_share, angle), then lengthen(root, along)
 (a laying queen; tail_tip works out where her tail will end before she is built); and milky_wings(roots) (wings that
 read from a distance) and drop_fuzz(root).
@@ -1577,6 +1579,49 @@ def pack_pellets(root, collection, grains, seed=1, material=None):
     ob = Geo.merge(geos).to_object(f"{name}.pellets.grains", collection, root, material)
     ob.cycles.use_deform_motion = False
     return ob
+
+
+def grains(points, rng, size):
+    """Loose pollen grains, one at each point: a small ball of radius drawn from `size` (low, high), stretched by up
+    to 15% along each axis so no two are alike. Every draw comes from rng. Returns one Geo; give it her
+    '<name>.dust' to match her pellets. Raises ValueError for no points."""
+    points = np.asarray(points, np.float64).reshape(-1, 3)
+    if not len(points):
+        raise ValueError("grains: no points")
+    return Geo.merge([kit.uv_sphere(rng.uniform(*size) * rng.uniform(0.85, 1.15, 3), 8, 5).transformed(frame(p))
+                      for p in points])
+
+
+def feet_on(surface, basis, feet, sink, reach, legs=None, press=0.02):
+    """Leg targets for make_bee's pose ('legs') that stand a bee's feet on a lumpy surface built as a Geo, such as a
+    flower head (flora.clover_ball), when she stands over its highest point, `sink` down into it. basis: her frame
+    on it (surface_basis: her left, her back and up as columns, in the surface's own space). feet: {"front": (x,
+    y), "mid": ..., "hind": ...}, where each left foot goes in her own units (x out to her left, y back); a right
+    foot mirrors it. Each foot is set at the height of the surface under it (core.height_on, within `reach`) and
+    pressed `press` into it. legs: the legs to place, as "front.L" and so on (default all six, in LEGS order). The
+    surface must be in her units: scale it as she is scaled. Returns {leg: ("foot", x, y, lift)}."""
+    top = float(surface.verts[:, 2].max())
+    out = {}
+    for leg in legs or [f"{w}.{s}" for w, s in LEGS]:
+        which, side = leg.split(".")
+        sx = 1.0 if side == "L" else -1.0
+        x, y = sx * feet[which][0], feet[which][1]
+        p = basis[:, 0] * x + basis[:, 1] * y
+        out[leg] = ("foot", x, y, kit.height_on(surface, p[:2], reach) - top + sink - press)
+    return out
+
+
+def dust_on(head, count, rng, size, crown=(0.55, 0.97), outer=0.8, standoff=0.03):
+    """Pollen dust shaken onto the crown of a flower head (a Geo centred on its own origin, as flora.clover_ball
+    builds one): `count` grains (grains, radius drawn from `size`) on its surface, `standoff` off it, none below
+    crown[0] of its top's height and thickening to full at crown[1], and none on what lies within `outer` of that
+    height from its centre (the core between the florets). Every draw comes from rng: the places, then the grains.
+    Returns the Geo."""
+    top = float(head.verts[:, 2].max())
+    r_out = np.linalg.norm(head.verts, axis=1)
+    weight = smoothstep(crown[0] * top, crown[1] * top, head.verts[:, 2]) * (r_out > outer * top)
+    pts, nrm, _ = kit.sample_surface(head, int(count), rng, weight=weight)
+    return grains(pts + nrm * standoff, rng, size)
 
 
 def world_matrix(root):
