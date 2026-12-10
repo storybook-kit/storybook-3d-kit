@@ -35,8 +35,11 @@ WHITE = (1.0, 0.98, 0.94)
 
 def material(strength=3.0, color=WHITE, name=None):
     """The glints' white: an emission of `strength` seen as it is whatever the light, and not sampled as a lamp. One
-    material per strength and colour, made once, named 'kit.glint.<strength>.<colour>' or `name`; a material of
-    that name already made is returned as it is."""
+    material per strength and colour, made once, named 'kit.glint.<strength>.<colour>' or `name`, and returned
+    again when asked for again. Raises ValueError when a material called `name` is already made and is not an
+    emission of this strength and colour."""
+    if name is not None and bpy.data.materials.get(name) is not None:
+        _same_glint(bpy.data.materials[name], strength, color)
     name = name or "kit.glint.{:g}.{}".format(strength, "".join(f"{c:.3f}" for c in color))
     m = bpy.data.materials.get(name)
     if m is None:
@@ -45,6 +48,17 @@ def material(strength=3.0, color=WHITE, name=None):
         N.output(white.outputs[0])
         m.cycles.emission_sampling = "NONE"
     return m
+
+
+def _same_glint(m, strength, color):
+    """Raise ValueError unless material m is one emission of `strength` and `color` (to float32's precision)."""
+    em = [n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeEmission"] if m.node_tree else []
+    if len(em) != 1:
+        raise ValueError(f"eyes.material: '{m.name}' is already made, and is not a glint's emission")
+    have_s, have_c = em[0].inputs["Strength"].default_value, tuple(em[0].inputs["Color"].default_value)[:3]
+    if abs(have_s - strength) > 1e-6 * max(1.0, abs(strength)) or any(abs(a - b) > 1e-6 for a, b in zip(have_c, color)):
+        raise ValueError(f"eyes.material: '{m.name}' is already made with strength {have_s:g} and colour "
+                         f"{tuple(round(c, 4) for c in have_c)}, not {strength:g} and {tuple(color)}")
 
 
 def spot(cornea, toward, size, mat, name, lift=0.02):

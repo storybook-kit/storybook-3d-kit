@@ -80,7 +80,8 @@ class AimedGlints(unittest.TestCase):
             white = eyes.material(3.0, name="aimed-test.white")
             made = eyes.aimed_glints(corneas, aim, 0.2, white, name="spark")
             bpy.context.view_layer.update()
-            self.assertEqual([o.name for o in made], [f"{c.name}{s}" for c in corneas for s in (".spark", ".spark.small")])
+            self.assertEqual([o.name for o in made],
+                             [f"{c.name}{s}" for c in corneas for s in (".spark", ".spark.small")])
             for c, at in zip(corneas, seen):
                 M = np.array(c.matrix_world)
                 np.testing.assert_allclose(at, M[:3, 3])
@@ -92,13 +93,36 @@ class AimedGlints(unittest.TestCase):
                     self.assertLess(angle(np.array(ob.matrix_world)[:3, 3] - M[:3, 3], want), 8.0)
             sizes = [max(o.dimensions) for o in made]
             self.assertAlmostEqual(sizes[1] / sizes[0], 0.42, places=2)
-            self.assertIs(eyes.material(5.0, name="aimed-test.white"), white)          # made once, by name
             self.assertEqual(white.cycles.emission_sampling, "NONE")
         finally:
             for ob in list(coll.all_objects):
                 bpy.data.objects.remove(ob)
             bpy.data.collections.remove(coll)
             bpy.data.materials.remove(bpy.data.materials["aimed-test.white"])
+
+
+class Material(unittest.TestCase):
+    def tearDown(self):
+        import bpy
+        for m in [m for m in bpy.data.materials if m.name.startswith("material-test.")]:
+            bpy.data.materials.remove(m)
+
+    def test_a_named_white_is_made_once_and_asked_for_as_it_is(self):
+        white = eyes.material(3.0, name="material-test.white")
+        self.assertEqual(white.name, "material-test.white")
+        self.assertIs(eyes.material(3.0, name="material-test.white"), white)
+        self.assertIs(eyes.material(3.0, eyes.WHITE, "material-test.white"), white)
+        for strength, color in ((5.0, eyes.WHITE), (3.0, (1.0, 0.0, 0.0))):
+            with self.assertRaises(ValueError):
+                eyes.material(strength, color, name="material-test.white")
+        (em,) = [n for n in white.node_tree.nodes if n.bl_idname == "ShaderNodeEmission"]
+        self.assertEqual(em.inputs["Strength"].default_value, 3.0)                  # left as it was
+
+    def test_a_name_already_taken_by_another_kind_of_material_is_refused(self):
+        from storybook3d import core
+        core.mat_soft("material-test.skin", "#c08060")
+        with self.assertRaises(ValueError):
+            eyes.material(3.0, name="material-test.skin")
 
 
 if __name__ == "__main__":
