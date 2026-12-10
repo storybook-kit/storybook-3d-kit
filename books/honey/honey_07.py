@@ -149,7 +149,8 @@ def _round_the_lids(head, rig, s, reach=8.5, turns=10):
       the mesh's facets along the edges of the opening, which show as a saw edge this close, are relaxed;
       the upper face of the cut (the eyelid, from the eyeball out to the brow) is painted a skin tone that deepens
         toward the eye and fades out over the edge of the cut: the soft shade of a lid.
-    Returns the skin's vertices just below the lower lid's edge (a cloud to root the lower lashes on)."""
+    Returns the skin's vertices on the lower lid's rim, just out from the eyeball (a cloud to root the lower lashes
+    on)."""
     sx = 1.0 if s == "L" else -1.0
     me = head.data
     n = len(me.vertices)
@@ -196,8 +197,8 @@ def _round_the_lids(head, rig, s, reach=8.5, turns=10):
     lid = (0.9 * lid)[:, None]
     col[pick, :3] = col[pick, :3] * (1 - lid) + tone * lid
     me.attributes["col"].data.foreach_set("color", col.ravel())
-    below = (lo - ph) * r
-    return p[(below > 0.2) & (below < 1.0) & (r > child.EYE_R + 1.5)]
+    rim = (np.abs(lo - ph) * r < 0.35) & (ph < 0.5 * (up + lo)) & (r > child.EYE_R + 0.3) & (r < child.EYE_R + 1.3)
+    return p[rim]
 
 
 def _lash_line(rig, s, material, parent, name):
@@ -219,10 +220,12 @@ def _lash_line(rig, s, material, parent, name):
     return flora.paint(tube, col).to_object(name, None, parent, material)
 
 
-def _lashes(rig, s, skin_below, rng, material, parent, name, upper=30, lower=8, length=3.4):
+def _lashes(rig, s, lower_rim, rng, material, parent, name, upper=30, lower=8, length=3.4):
     """Eyelashes for one eye as hair curves. `upper` of them grow from the lash line where the upper lid meets the
     eyeball: out toward the viewer first, then curling up and sweeping toward the outer corner, longer there.
-    `lower` short ones grow down and out from the skin of the lower lid at the outer corner. Lengths in his units."""
+    `lower` short ones grow from the lower lid's rim at the outer corner, beside the wet line: out toward the viewer
+    first, clear of the rim, then curling down over the lid's edge and toward the outer corner (lower_rim: the rim's
+    skin, as _round_the_lids returns it). Lengths in his units."""
     sx = 1.0 if s == "L" else -1.0
     H, F = rig.F["head"], rig.F[f"eye_{s}"]
     centre, fwd = F[:3, 3], F[:3, 2]
@@ -233,14 +236,13 @@ def _lashes(rig, s, skin_below, rng, material, parent, name, upper=30, lower=8, 
     dirs = unit(fwd * 0.70 + radial * 0.20 + out_h * (0.28 - 0.30 * t)[:, None] - up_h * 0.05)
     bend = up_h * 0.60 + out_h * (0.30 - 0.35 * t)[:, None]
     lens = length * (0.75 + 0.25 * np.clip(1 - t ** 2, 0, 1)) * (1.0 - 0.40 * t) * rng.uniform(0.9, 1.1, upper)
-    tl = np.linspace(-0.90, -0.48, lower) + rng.uniform(-0.03, 0.03, lower)
-    ideal = _lid_line(rig, s, tl, "lower", child.EYE_R + child.LID + 0.3, -0.02)
-    low = np.array([skin_below[np.argmin(((skin_below - q) ** 2).sum(1))] for q in ideal])
-    rl = unit(low - centre)
-    roots = np.concatenate([roots, low - rl * 0.08])
-    dirs = np.concatenate([dirs, unit(fwd * 0.50 + rl * 0.30 - up_h * 0.55 + out_h * 0.35)])
-    bend = np.concatenate([bend, np.tile(-up_h * 0.10 + out_h * 0.40, (lower, 1))])
-    lens = np.concatenate([lens, length * 0.55 * rng.uniform(0.7, 1.1, lower)])
+    tl = np.linspace(-0.78, -0.40, lower) + rng.uniform(-0.03, 0.03, lower)        # where the wet line runs beside them
+    ideal = _lid_line(rig, s, tl, "lower", child.EYE_R + 0.7)
+    low = np.array([lower_rim[np.argmin(((lower_rim - q) ** 2).sum(1))] for q in ideal]).reshape(-1, 3)
+    roots = np.concatenate([roots, low])
+    dirs = np.concatenate([dirs, np.tile(unit(fwd * 0.80 + out_h * 0.35 + up_h * 0.08), (lower, 1))])
+    bend = np.concatenate([bend, np.tile(-up_h * 0.75 + out_h * 0.35, (lower, 1))])
+    lens = np.concatenate([lens, length * 0.98 * rng.uniform(0.7, 1.1, lower)])
     radius = np.concatenate([np.full(upper, 0.20), np.full(lower, 0.12)])
     return kit.hair_object(name, roots, dirs, lens, rng, None, parent, material, points=9, root_radius=radius,
                            tip_radius=radius * 0.15, bend=bend, jitter=0.05)
@@ -365,10 +367,10 @@ def _eye(g, s):
         data = bpy.data.objects[nm].data
         bpy.data.objects.remove(bpy.data.objects[nm])
         blocks.remove(data)
-    skin_below = _round_the_lids(bpy.data.objects["Rafi.head"], rig, side)
+    lower_rim = _round_the_lids(bpy.data.objects["Rafi.head"], rig, side)
     _lash_line(rig, side, kit.mat_attr_soft("h07.lash line", rough=0.6, spec=0.0), rafi, "Rafi.lash line")
-    _lashes(rig, side, skin_below, np.random.default_rng([707, 21]), kit.mat_soft("h07.lash", "#140d0a", rough=0.6, spec=0.0),
-            rafi, "Rafi.lashes.fine", length=g("lash", 3.4))
+    _lashes(rig, side, lower_rim, np.random.default_rng([707, 21]), kit.mat_soft("h07.lash", "#140d0a", rough=0.6, spec=0.0),
+            rafi, "Rafi.lashes.fine", lower=int(g("lower_lashes", 8)), length=g("lash", 3.4))
     _grey_the_white(bpy.data.materials["Rafi.eye"], np.array([0.47, 0.44, 0.41]) * g("white", 1.0))
     for sd in ("L", "R"):
         bpy.data.objects.remove(bpy.data.objects[f"Rafi.tear.{sd}"])
