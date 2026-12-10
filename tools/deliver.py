@@ -113,6 +113,13 @@ def deliver(pid, rec_path, art, repo, problems):
     if rec["source"].get("dirty"):
         problems.append(f"{where}: rendered from uncommitted sources; commit and render again")
         return None
+    if "linked" not in rec:
+        problems.append(f"{where}: the record does not say whether lamps are linked; render it again")
+        return None
+    if rec["linked"]:
+        problems.append(f"{where}: links lamps ({'; '.join(rec['linked'])}); across fresh processes linked lamps "
+                        "gave two different pictures from one build, so a delivered page has none")
+        return None
     w, h = rec["size"]
     if w < 3000 or h < 1500 or abs(w / h - 2) > 0.01:
         problems.append(f"{where}: {w} x {h}; a spread is 2:1, at least 3000 x 1500")

@@ -17,6 +17,10 @@ build builds the shot as render would and stops there: it prints the build time,
 object's box on the canvas, the layout problems and the build's peak memory, in seconds rather than a render's
 minutes. It exits 0 with no layout problems, 1 with some, 2 when the shot adds no camera.
 
+render and build both name every lamp (or glowing object) whose light or shadow is linked to a collection
+("linked: <name>: lights only '<collection>'"), and render keeps the list in the record as "linked". Across fresh
+processes linked lamps gave two different pictures from one build, so tools/deliver.py refuses a page that has any.
+
 verify renders the record's shot again in a new process with the record's settings, compares the hashes and adds the
 outcome to the record under "verified". It exits 0 when the image is byte-identical, 1 when it differs, 2 when it
 cannot run (for example when the source files no longer hash to the record's source_sha256).
@@ -185,6 +189,22 @@ def _layout(mod, W, H):
     return words, boxes, problems
 
 
+def _linked(scene):
+    """Every object in the scene whose light or shadow is linked to a collection, as "<name>: lights only '<c>'" or
+    "<name>: shadowed only by '<c>'", sorted. Across fresh processes, linked lamps gave two different pictures from
+    one build (HONEY-07: 7 of 18 runs), so a page meant to reproduce should have none."""
+    out = []
+    for ob in scene.objects:
+        ll = getattr(ob, "light_linking", None)
+        if ll is None:
+            continue
+        if ll.receiver_collection is not None:
+            out.append(f"{ob.name}: lights only '{ll.receiver_collection.name}'")
+        if ll.blocker_collection is not None:
+            out.append(f"{ob.name}: shadowed only by '{ll.blocker_collection.name}'")
+    return sorted(out)
+
+
 def render(a):
     import bpy
 
@@ -224,6 +244,9 @@ def render(a):
     words, boxes, problems = _layout(mod, W, H)
     for p in problems:
         print(f"layout: {p}", file=sys.stderr)
+    linked = _linked(scene)
+    for line in linked:
+        print(f"linked: {line}", file=sys.stderr)
 
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -252,6 +275,7 @@ def render(a):
                      "python": sys.version.split()[0], "numpy": __import__("numpy").__version__,
                      "pillow": __import__("PIL").__version__, "storybook3d": __import__(__package__).__version__},
         "layout": {"words": words, "boxes": boxes, "problems": problems},
+        "linked": linked,
         "seconds": {"build": round(build_secs, 1), "render": round(secs, 1)},
         "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20),
     }
@@ -322,6 +346,8 @@ def build(a):
         print(f"  {label}: {box}")
     for p in problems:
         print(f"layout: {p}")                                       # stdout: the layout is what build is for
+    for line in _linked(bpy.context.scene):
+        print(f"linked: {line}")
     print(f"peak {round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)} MB (the build alone)")
     return 1 if problems else 0
 
