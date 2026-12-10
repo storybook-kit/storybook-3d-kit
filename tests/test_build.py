@@ -24,6 +24,16 @@ def run(*args):
     return p
 
 
+def call(code):
+    """Run `code` in a new process with storybook3d.cli imported as `cli`, as a command built on it would, and return
+    what it printed last as JSON (Blender prints its log to stdout before that)."""
+    p = subprocess.run([sys.executable, "-c", f"import json\nfrom storybook3d import cli\n{code}"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if p.returncode:
+        raise AssertionError(f"exited {p.returncode}\n{p.stdout}\n{p.stderr}")
+    return json.loads(p.stdout.strip().splitlines()[-1])
+
+
 class Build(unittest.TestCase):
     def test_same_build_in_two_processes(self):
         digests = [re.search(r"build sha256 ([0-9a-f]{64})", run(sys.executable, "-m", "storybook3d.scenehash", SHOT,
@@ -115,6 +125,41 @@ class Repeat(unittest.TestCase):
                            text=True)
         self.assertEqual(p.returncode, 2)
         self.assertIn("at least 2", p.stderr)
+
+
+class Functions(unittest.TestCase):
+    """render, build, verify and repeat called as functions return the record or report the commands print from."""
+
+    def test_render_and_verify(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "tiny.png"
+            rec = call(f"print(json.dumps(cli.render({SHOT!r}, {str(out)!r}, threads=2, sets=['seed=3'])))")
+            self.assertEqual(rec, json.loads(out.with_suffix(".json").read_text()))
+            self.assertEqual(rec["source"]["shot_params"], {"seed": 3})
+            again = call(f"print(json.dumps(cli.verify({str(out.with_suffix('.json'))!r})))")
+            self.assertTrue(again["verified"]["identical"] and again["verified"]["same_build"])
+            self.assertEqual(again, json.loads(out.with_suffix(".json").read_text()))
+
+    def test_build_and_no_camera(self):
+        report = call(f"r = cli.build({SHOT!r})\n"
+                      "try:\n    cli.build('tests/shots/nocamera.py')\n"
+                      "except cli.CannotRun as e:\n    r['no camera'] = str(e)\n"
+                      "print(json.dumps(r))")
+        self.assertEqual(report["canvas"], [160, 80])
+        self.assertRegex(report["build_sha256"], "^[0-9a-f]{64}$")
+        self.assertEqual(report["layout"]["problems"], [])
+        self.assertIn("bee", report["layout"]["boxes"])
+        self.assertEqual(report["no camera"], "the shot added no camera")
+
+    def test_repeat(self):
+        with tempfile.TemporaryDirectory() as d:
+            report = call(f"print(json.dumps(cli.repeat({SHOT!r}, runs=2, threads=2, out_dir={d!r})))")
+            self.assertEqual(report["out_dir"], d)
+            self.assertEqual([r["runs"] for r in report["results"]], [[1, 2]])
+            run1 = json.loads((Path(d) / "run1.json").read_text())
+            self.assertEqual(report["results"][0]["png_sha256"], run1["png_sha256"])
+            self.assertIn("at least 2", call("try:\n    cli.repeat('x.py', runs=1)\n"
+                                             "except ValueError as e:\n    print(json.dumps(str(e)))"))
 
 
 if __name__ == "__main__":
