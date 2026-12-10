@@ -1,5 +1,6 @@
-"""The bee's upper lid: _lid_threshold turns eye_open (the share of the eye that shows to someone looking at the
-face) into the cap threshold the lid mesh is cut at."""
+"""The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
+into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins, and changing a built bee
+(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz)."""
 import math
 import unittest
 
@@ -286,6 +287,127 @@ class CurlFace(unittest.TestCase):
             for ob in list(coll.all_objects):
                 bpy.data.objects.remove(ob)
             bpy.data.collections.remove(coll)
+
+
+
+class Bent(unittest.TestCase):
+    """bent: the identity before `start`, an even arc after it that keeps lengths along the axis and distances from
+    it, turned by `angle` at the tip."""
+    A = bee.frame((0.3, 1.1, -0.2), bee.rot("x", -25.0) @ bee.rot("z", 10.0))
+    RY, START, ANGLE = 3.0, 1.0, 80.0
+
+    def own(self, q):
+        return bee.apply(self.A, np.asarray(q, np.float64))
+
+    def back(self, p):
+        return (np.asarray(p) - self.A[:3, 3]) @ self.A[:3, :3]
+
+    def test_identity_before_start(self):
+        q = np.stack([np.linspace(-1, 1, 7), np.linspace(-3.0, self.START, 7), np.linspace(-0.5, 0.6, 7)], 1)
+        got = bee.bent(self.own(q), self.A, self.RY, self.START, self.ANGLE)
+        np.testing.assert_allclose(got, self.own(q), atol=1e-12)
+
+    def test_the_arc_keeps_its_length_and_turns_by_angle(self):
+        y = np.linspace(self.START, self.RY, 2001)
+        axis = self.back(bee.bent(self.own(np.stack([0 * y, y, 0 * y], 1)), self.A, self.RY, self.START, self.ANGLE))
+        self.assertAlmostEqual(float(np.linalg.norm(np.diff(axis, axis=0), axis=1).sum()), self.RY - self.START, places=6)
+        tip = axis[-1] - axis[-2]
+        a = math.radians(self.ANGLE)
+        np.testing.assert_allclose(tip / np.linalg.norm(tip), [0.0, math.cos(a), -math.sin(a)], atol=1e-3)
+
+    def test_points_keep_their_distance_from_the_axis(self):
+        y = np.linspace(self.START, self.RY, 9)
+        on = bee.bent(self.own(np.stack([0 * y, y, 0 * y], 1)), self.A, self.RY, self.START, self.ANGLE)
+        off = bee.bent(self.own(np.stack([0 * y, y, 0 * y + 0.4], 1)), self.A, self.RY, self.START, self.ANGLE)
+        np.testing.assert_allclose(np.linalg.norm(off - on, axis=1), 0.4, atol=1e-12)
+
+    def test_no_angle_and_a_start_past_the_tip(self):
+        P = self.own([[0.0, 2.5, 0.1]])
+        np.testing.assert_array_equal(bee.bent(P, self.A, self.RY, self.START, 0.0), P)
+        for start in (-0.1, self.RY):
+            with self.assertRaises(ValueError):
+                bee.bent(P, self.A, self.RY, start, self.ANGLE)
+
+
+class ChangingBuilt(unittest.TestCase):
+    """lengthen, bend_tail and tail_tip agree with each other on a built queen; milky_wings and drop_fuzz take what
+    they say and refuse a bee without it."""
+    POSE = dict(preset="lay", ground=1.9, pitch=6.0, abdomen_curl=10.0)
+
+    def setUp(self):
+        import bpy
+        self.coll = bpy.data.collections.new("change-test")
+        bpy.context.scene.collection.children.link(self.coll)
+
+    def tearDown(self):
+        import bpy
+        for ob in list(self.coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(self.coll)
+
+    def queen(self, name, lod=2, **more):
+        return bee.make_bee(self.coll, "queen", bee.pose(**self.POSE), None, lod=lod, location=(0.0, 0.0, 0.0),
+                            normal=(0.0, -1.0, 0.0), heading=(-1.0, 0.0, 0.2), scale=1.2, name=name, **more)
+
+    def test_tail_tip_is_where_the_built_tail_ends(self):
+        root = self.queen("ChangeQueen")
+        body = bee.rig(root)["body"]
+        ry = float(body.abd_r[1])
+        bee.bend_tail(root, 0.5, 80.0)
+        M = bee.lengthen(root, 1.2)
+        np.testing.assert_array_equal(bee.world_matrix(root), M)
+        ends = bee.bent(bee.apply(body.A, np.array([[0.0, ry, 0.0], [0.0, ry - 0.7, 0.0]])), body.A, ry, 0.5 * ry, 80.0)
+        tip, sunk = bee.tail_tip(bee.pose(**self.POSE), (0.0, -1.0, 0.0), (-1.0, 0.0, 0.2), 1.2, 1.2, 0.5, 80.0)
+        np.testing.assert_array_equal(np.array([tip, sunk]), bee.apply(M, ends))
+
+    def test_lengthen_moves_body_points_and_keeps_the_thorax(self):
+        root = self.queen("ChangeLong")
+        centre, head = bee.body_point(root, "thorax"), bee.body_point(root, "head")
+        mouth = bee.mouth_point(root)
+        M0 = bee.rig(root)["matrix"]
+        M = bee.lengthen(root, 1.5)
+        np.testing.assert_allclose(bee.body_point(root, "thorax"), centre, atol=1e-9)
+        np.testing.assert_allclose(bee.body_point(root, "head") - centre, (head - centre) @ (M @ np.linalg.inv(M0))[:3, :3].T,
+                                   atol=1e-9)
+        self.assertGreater(np.linalg.norm(bee.mouth_point(root) - centre), np.linalg.norm(mouth - centre))
+
+    def test_bend_tail_moves_only_the_end_of_the_skin(self):
+        import bpy
+        root = self.queen("ChangeBend")
+        me = bpy.data.objects["ChangeBend.body"].data
+        before = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", before)
+        bee.bend_tail(root, 0.5, 80.0)
+        after = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", after)
+        moved = np.linalg.norm((after - before).reshape(-1, 3), axis=1) > 1e-4
+        self.assertTrue(moved.any())
+        self.assertGreater((~moved).sum(), moved.sum())
+        with self.assertRaises(ValueError):
+            bee.bend_tail(self.empty_bee(), 0.5, 80.0)
+
+    def empty_bee(self):
+        import bpy
+        root = self.queen("ChangeBare")
+        bpy.data.objects.remove(bpy.data.objects["ChangeBare.body"])
+        return root
+
+    def test_drop_fuzz(self):
+        import bpy
+        root = self.queen("ChangeFuzz")
+        bee.drop_fuzz(root)
+        self.assertIsNone(bpy.data.objects.get("ChangeFuzz.fuzz"))
+        with self.assertRaises(ValueError):
+            bee.drop_fuzz(root)
+
+    def test_milky_wings(self):
+        root = self.queen("ChangeWings", lod=1, cell=0.1, fuzz_density=50.0)
+        film = bee.milky_wings([root], 0.1, "change-test.wing")
+        wings = [o for o in root.children if ".wing." in o.name]
+        self.assertEqual(len(wings), 4)
+        self.assertTrue(all(o.data.materials[0] == film for o in wings))
+        with self.assertRaises(ValueError):
+            bee.milky_wings([self.queen("ChangeCrowd")], 0.1, "change-test.wing.crowd")
 
 
 if __name__ == "__main__":

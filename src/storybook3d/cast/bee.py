@@ -26,10 +26,13 @@ the hairs, thicker), lod 2 a crowd bee (three objects: one vertex-coloured mesh,
 
 Objects a shot may need, by name: '<name>.cornea.L' / '.R' (origins at the eye centres: focus targets, and where
 storybook3d.cast.eyes.glints paints her catchlights; lod 0 and 1), the collection '<name>.eyes' holding both corneas,
-and the empty '<name>.mouth'. Paint catchlights rather than light the eyes with a lamp linked to '<name>.eyes': linked
+the empty '<name>.mouth', her skin '<name>.body' and its coat of fuzz '<name>.fuzz'. Paint catchlights rather than light the eyes with a lamp linked to '<name>.eyes': linked
 lamps gave two different pictures from one build across fresh processes.
 Helpers for a shot: eye_objects(root), eyes_collection(root), mouth_point(root), body_point(root, part, local),
-nectar_drop(collection, a, b) (the drop passed mouth to mouth), rig(root), surface_basis(normal, yaw, heading).
+nectar_drop(collection, a, b) (the drop passed mouth to mouth), rig(root), world_matrix(root), surface_basis(normal,
+yaw, heading). Changing a built bee: lengthen(root, along) and bend_tail(root, start, angle) (a laying queen; tail_tip
+works out where her tail will end before she is built), milky_wings(roots) (wings that read from a distance) and
+drop_fuzz(root).
 
 Wing blur is modelled (pose wing_blur: ghost wings across the stroke); the waggle (pose waggle) is real motion blur
 on the keyed root, so a shot with a waggling bee calls enable_motion_blur(). Both verify byte-identical.
@@ -1237,6 +1240,21 @@ def _crowd_objects(name, coll, parent, mats, body, geo, legs, pellets, pose, des
     return obs
 
 
+def _placed(kind, pose, expression, seed, location, normal, heading, scale, design):
+    """What make_bee works out before it builds anything: (design, pose, expression, body, scale, ground, matrix, Rb)
+    for the same arguments."""
+    design = design_for(kind, seed, **(design or {}))
+    pose, expr = _resolve(pose, expression, design, seed)
+    scale = scale * design["size"]
+    body = Body(pose, expr, design)
+    ground = pose["ground"]
+    if ground is not None:                                                          # keep the belly off the surface
+        Rb0 = rot("x", -pose["pitch"]) @ rot("y", pose["roll"])
+        ground = max(ground, 0.05 - body.lowest(Rb0, pose["clearance"]))
+    M, Rb = root_matrix(pose, location, normal, heading, scale, ground)
+    return design, pose, expr, body, scale, ground, M, Rb
+
+
 def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, pollen_color=POLLEN_YELLOW,
              pellets=None, seed=7, lod=0, location=(0, 0, 0), normal=(0, 0, 1), heading=None, scale=1.0, name=None,
              cell=None, fuzz_density=None, fuzz_width=None, pollen_size=1.0, mats=None, design=None, _bake=False):
@@ -1261,8 +1279,8 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
     A pose with waggle keys the root's swing for one frame of motion blur: call enable_motion_blur() in the shot.
     """
     name = name or kind.capitalize()
-    design = design_for(kind, seed, **(design or {}))
-    pose, expr = _resolve(pose, expression, design, seed)
+    design, pose, expr, body, scale, ground, M, Rb = _placed(kind, pose, expression, seed, location, normal, heading,
+                                                             scale, design)
     L = dict(LOD[lod])
     if cell is not None:
         L["cell"] = cell
@@ -1272,14 +1290,6 @@ def make_bee(collection, kind="worker", pose=None, expression=None, pollen=0.0, 
         L["fuzz_w"] = fuzz_width
     pellets = (0.7 if pollen > 0 else 0.0) if pellets is None else float(pellets)
     rng = np.random.default_rng(seed)
-    scale = scale * design["size"]
-    body = Body(pose, expr, design)
-
-    ground = pose["ground"]
-    if ground is not None:                                                          # keep the belly off the surface
-        Rb0 = rot("x", -pose["pitch"]) @ rot("y", pose["roll"])
-        ground = max(ground, 0.05 - body.lowest(Rb0, pose["clearance"]))
-    M, Rb = root_matrix(pose, location, normal, heading, scale, ground)
     Mi = np.linalg.inv(M)
     Hi = np.linalg.inv(body.H)
 
@@ -1477,23 +1487,36 @@ def eyes_collection(root):
 
 
 def rig(root):
-    """What make_bee knows about a bee it built in this process: body (frames), design, pose, matrix (4x4 world),
-    scale, ground, kind, normal, location."""
+    """What make_bee knows about a bee it built in this process: body (frames), design, pose, matrix (4x4 world, as
+    built), scale, ground, kind, normal, location, and once lengthen has stretched her, lengthened (4x4 world)."""
     return _RIGS[root.name]
 
 
-def mouth_point(root):
-    """World position of the middle of her mouth."""
+def world_matrix(root):
+    """The 4x4 matrix that maps her own frame to the world now: make_bee's, or lengthen's once she is lengthened."""
     info = _RIGS[root.name]
-    return apply(info["matrix"], info["body"].mouth_point())
+    return info.get("lengthened", info["matrix"])
+
+
+def _since(info, p):
+    """A world point placed with make_bee's matrix, moved as lengthen has moved her since (if it has)."""
+    M = info.get("lengthened")
+    return p if M is None else apply(M @ np.linalg.inv(info["matrix"]), p)
+
+
+def mouth_point(root):
+    """World position of the middle of her mouth (after lengthen, where it is now)."""
+    info = _RIGS[root.name]
+    return _since(info, apply(info["matrix"], info["body"].mouth_point()))
 
 
 def body_point(root, part="thorax", local=(0, 0, 0)):
-    """World position of a point given in a part's own frame: part is "thorax", "head" or "abdomen"."""
+    """World position of a point given in a part's own frame: part is "thorax", "head" or "abdomen" (after
+    lengthen, where it is now; bend_tail does not move the abdomen's frame)."""
     info = _RIGS[root.name]
     b = info["body"]
     F = {"thorax": np.eye(4), "head": b.H, "abdomen": b.A}[part]
-    return apply(info["matrix"], apply(F, np.asarray(local, np.float64)))
+    return _since(info, apply(info["matrix"], apply(F, np.asarray(local, np.float64))))
 
 
 def nectar_drop(collection, a, b=None, radius=0.17, name="nectar"):
@@ -1506,3 +1529,99 @@ def nectar_drop(collection, a, b=None, radius=0.17, name="nectar"):
     B = kit.basis_from(unit(pb - pa))
     r = (radius, radius, max(radius, min(gap * 0.5, radius * 1.5)))
     return kit.uv_sphere(r, 32, 16).to_object(name, collection, None, mat_nectar(name), matrix=frame((pa + pb) / 2, B))
+
+
+# ------------------------------------------------------------------------------------------------- changing a built bee
+
+
+def lengthen(root, along):
+    """Stretch a built bee along her own fore-aft axis by `along` (relative to her as built), about her thorax
+    centre: a queen's length is what has to read beside her court on a comb seen from in front. Her root's matrix is
+    set; body_point, mouth_point and world_matrix follow. Returns the new 4x4 world matrix of her own frame."""
+    info = _RIGS[root.name]
+    M = info["matrix"] @ np.diag([1.0, along, 1.0, 1.0])
+    root.matrix_world = kit.to_matrix(M)
+    info["lengthened"] = M
+    return M
+
+
+def bent(points, A, ry, start, angle):
+    """Points (N, 3) in a bee's own frame with the end of her abdomen curved down toward her belly. A is the
+    abdomen's frame (Body.A: y toward the tail, z toward her back) and ry its half length. From `start` units along
+    its axis (measured from its middle, 0 <= start < ry) the axis follows an even arc that has turned `angle`
+    degrees at ry; each point keeps its distance from the axis, so lengths along the axis are kept. Points before
+    `start` come back where they were (to rounding)."""
+    P = np.asarray(points, np.float64).reshape(-1, 3)
+    if not 0.0 <= start < ry:
+        raise ValueError(f"bent: start {start} is outside 0 .. ry ({ry})")
+    if angle == 0.0:
+        return P.copy()
+    q = (P - A[:3, 3]) @ A[:3, :3]
+    k = math.radians(angle) / (ry - start)
+    phi = k * np.clip(q[:, 1] - start, 0.0, None)
+    y = start + np.sin(phi) / k + q[:, 2] * np.sin(phi)
+    z = -(1.0 - np.cos(phi)) / k + q[:, 2] * np.cos(phi)
+    q = np.stack([q[:, 0], np.where(phi > 0.0, y, q[:, 1]), np.where(phi > 0.0, z, q[:, 2])], 1)
+    return q @ A[:3, :3].T + A[:3, 3]
+
+
+def bend_tail(root, start, angle):
+    """Curve the end of a built bee's abdomen down toward her belly (see bent; start is a share of the abdomen's half
+    length, from its middle): her skin ('<name>.body') and the fuzz on it ('<name>.fuzz', if she has it). The kit's
+    abdomen is one stiff piece; a queen laying lowers the end of hers into a cell while the rest lies over the comb.
+    Bend before lengthen."""
+    body = _RIGS[root.name]["body"]
+    A, ry = body.A, float(body.abd_r[1])
+    skin = bpy.data.objects.get(f"{root.name}.body")
+    if skin is None or skin.type != "MESH":
+        raise ValueError(f"bend_tail: {root.name} has no skin '{root.name}.body'")
+    co = np.empty(len(skin.data.vertices) * 3, np.float32)
+    skin.data.vertices.foreach_get("co", co)
+    skin.data.vertices.foreach_set("co", bent(co, A, ry, start * ry, angle).astype(np.float32).ravel())
+    skin.data.update()
+    fuzz = bpy.data.objects.get(f"{root.name}.fuzz")
+    if fuzz is not None:
+        points = fuzz.data.attributes["position"].data
+        co = np.empty(len(points) * 3, np.float32)
+        points.foreach_get("vector", co)
+        points.foreach_set("vector", bent(co, A, ry, start * ry, angle).astype(np.float32).ravel())
+
+
+def tail_tip(pose, normal=(0, 0, 1), heading=None, scale=1.0, along=1.0, start=0.1, angle=0.0, kind="queen", seed=7,
+             design=None, sink=0.7):
+    """Where the end of a standing bee's abdomen will be, worked out without building her: for make_bee(kind, pose,
+    seed=, normal=, heading=, scale=, design=) and then bend_tail(root, start, angle) and lengthen(root, along).
+    Returns (the tip, the point `sink` units short of it along the abdomen's axis: the middle of what goes down into
+    a cell when she lays), both relative to the point of the surface under her thorax, in world axes."""
+    _, _, _, body, _, _, M, _ = _placed(kind, pose, None, seed, (0.0, 0.0, 0.0), normal, heading, scale, design)
+    A, ry = body.A, float(body.abd_r[1])
+    ends = apply(A, np.array([[0.0, ry, 0.0], [0.0, ry - sink, 0.0]]))
+    if angle:
+        ends = bent(ends, A, ry, start * ry, angle)
+    tip, sunk = apply(M @ np.diag([1.0, along, 1.0, 1.0]), ends)
+    return tip, sunk
+
+
+def milky_wings(roots, alpha=0.22, name="bee.wing.milky"):
+    """Give built bees (lod 0 or 1) the crowd bee's pale, slightly milky wing film (mat_wing_far, one material named
+    `name`) in place of the clear membrane, which over a lit comb a couple of hundred pixels away does not show.
+    Refuses a bee without wings of her own ('<name>.wing.<fore|hind>.<L|R>'; a crowd bee's are already milky)."""
+    film = mat_wing_far(name, alpha)
+    for root in roots:
+        wings = [bpy.data.objects.get(f"{root.name}.wing.{k}.{s}") for k in ("fore", "hind") for s in ("L", "R")]
+        wings = [w for w in wings if w is not None and w.type == "MESH"]
+        if not wings:
+            raise ValueError(f"milky_wings: {root.name} has no wings of her own")
+        for ob in wings:
+            ob.data.materials[0] = film
+    return film
+
+
+def drop_fuzz(root):
+    """Take a built bee's coat of fuzz ('<name>.fuzz') out of the scene: on a bee a few dozen pixels long it does not
+    show and costs render time. Her legs keep theirs. Refuses a bee that has no coat."""
+    ob = bpy.data.objects.get(f"{root.name}.fuzz")
+    if ob is None or ob.parent != root:
+        raise ValueError(f"drop_fuzz: {root.name} has no fuzz '{root.name}.fuzz'")
+    bpy.data.objects.remove(ob)
+
