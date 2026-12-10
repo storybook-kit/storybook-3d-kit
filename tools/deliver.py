@@ -27,10 +27,10 @@ scene scripts the sample books' check wants (format scene-scripts/2, runtime pyt
 shot module under a # header giving the exact steps that reproduce its master from the public release, with the
 command its record names ("cli": storybook3d, or a command built on it such as film3d; storybook3d for a record from
 before the command was recorded). Every pick of an edition must name the same command, since toolchain.json gives
-one. A script is written only when the shot rendered from nothing but itself and kit modules identical to the
-release wheel's, the shot file is in the release commit as it is now, and the master was rendered the way the
-header's command renders (full size, no crop, no --set, threads 8, seed 0, the shot's own SIZE, SAMPLES and
-ADAPTIVE_THRESHOLD, denoised).
+one. A script is written only when the shot rendered from nothing but itself and modules identical to the release
+wheel's (of every package it ships), the shot file is in the release commit as it is now, and the master was rendered
+the way the header's command renders (full size, no crop, no --set, threads 8, seed 0, the shot's own SIZE, SAMPLES
+and ADAPTIVE_THRESHOLD, denoised).
 Afterwards the book repository's `make verify` runs.
 """
 import ast
@@ -194,11 +194,13 @@ def script_for(stem, rec, release, title, edition, problems):
     bad = lambda msg: problems.append(f"{stem}.py: {msg}")
     if sources_sha256(files, ROOT) != src["source_sha256"]:
         return bad("the sources it rendered from have changed since; render again")
-    extra = [f for f in files if f != shot and not f.startswith("src/storybook3d/")]
+    shipped = {m.split("/")[0] for m in release["modules"]}         # storybook3d, and any package beside it
+    in_wheel = lambda f: f.startswith("src/") and f.split("/")[1] in shipped
+    extra = [f for f in files if f != shot and not in_wheel(f)]
     if extra:
         return bad(f"it imported repository files the wheel does not hold: {extra}")
     for f in files:
-        if f.startswith("src/storybook3d/") and release["modules"].get(f[4:]) != sha256((ROOT / f).read_bytes()):
+        if in_wheel(f) and release["modules"].get(f[4:]) != sha256((ROOT / f).read_bytes()):
             return bad(f"{f} differs from the release wheel's copy")
     text = (ROOT / shot).read_text()
     committed = subprocess.run(["git", "show", f"{release['commit']}:{shot}"], cwd=ROOT, capture_output=True).stdout

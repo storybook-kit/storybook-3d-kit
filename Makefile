@@ -14,6 +14,7 @@ syntax:
 test:
 	tools/q $(PY) -m unittest discover -s tests -v
 
-# The wheel tools/release.py publishes builds byte for byte the same twice.
+# The wheel tools/release.py publishes builds byte for byte the same twice, and holds every module and console
+# script pyproject.toml ships.
 wheel:
 	$(PY) tools/wheelcheck.py
