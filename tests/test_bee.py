@@ -555,6 +555,14 @@ class CourtLayout(unittest.TestCase):
         left = np.cross(bee.world_matrix(q)[:3, 1], n)              # four on one flank, three on the other
         self.assertEqual(sorted(int(np.sign((p.location - loc) @ left)) for p in ring), [-1] * 3 + [1] * 4)
 
+    def test_a_rig_is_needed_not_a_root(self):
+        from storybook3d.cast import swarm
+        for wrong in (object(), [self.queen()]):
+            with self.assertRaisesRegex(TypeError, r"^expected a rig \(bee.rig\(root\)\), got "):
+                swarm.court_layout(wrong)
+            with self.assertRaisesRegex(TypeError, "^expected a rig"):
+                swarm.court_clear(wrong, [])
+
     def test_the_same_seed_gives_the_same_court(self):
         from storybook3d.cast import swarm
         a, b = swarm.court_layout(self.queen(), seed=5), swarm.court_layout(self.queen(), seed=5)
