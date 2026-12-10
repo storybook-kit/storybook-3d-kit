@@ -171,8 +171,12 @@ def _fine_veins(root, coll, thin, alpha, edge_alpha, color):
     near-black tubes up to 5 px across at this size. Same courses (bee.WING_VEINS on bee.wing_surface), `thin`
     times the thickness, a warm brown let through at `alpha`; the vein round the wing's edge keeps its thickness
     and is let through at `edge_alpha`, a little stronger. For unworn wings only. The kit's veins stay out of the
-    render."""
+    render. Raises ValueError if a wing or its veins is missing (a bee built without them)."""
     name = root.name
+    missing = [f"{name}.{part}.{kind}.{side}" for kind in ("fore", "hind") for side in ("L", "R")
+               for part in ("wing", "veins") if bpy.data.objects.get(f"{name}.{part}.{kind}.{side}") is None]
+    if missing:
+        raise ValueError(f"_fine_veins: {name} has no {', '.join(missing)}")
     inner_m, edge_m = _mat_vein(f"{name}.vein.fine", color, alpha), _mat_vein(f"{name}.vein.edge", color, edge_alpha)
     mirror = np.diag([-1.0, 1.0, 1.0])
     for kind in ("fore", "hind"):
@@ -184,9 +188,7 @@ def _fine_veins(root, coll, thin, alpha, edge_alpha, color):
         e = np.linspace(0.0, 1.0, 40)
         rim = kit.tube(fn(np.concatenate([e, e[::-1]]), np.concatenate([np.zeros(40), np.ones(40)])), 0.0075, 6)
         for side in ("L", "R"):
-            wing, old = (bpy.data.objects.get(f"{name}.{part}.{kind}.{side}") for part in ("wing", "veins"))
-            if wing is None or old is None:
-                continue
+            wing, old = (bpy.data.objects[f"{name}.{part}.{kind}.{side}"] for part in ("wing", "veins"))
             old.hide_render = True
             for part, geo, mat in (("fine", Geo.merge(inner), inner_m), ("edge", rim, edge_m)):
                 if side == "R":
