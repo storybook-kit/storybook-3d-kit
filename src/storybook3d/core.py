@@ -734,17 +734,20 @@ def mat_cornea(name, ior=1.42):
     return m
 
 
-def mat_clear_glass(name, ior, mirror=None, mirror_rise=None):
+def mat_clear_glass(name, ior=1.45, mirror=None, mirror_rise=None):
     """Clear glass that bends what is behind it for the camera's rays and lets light, shadow and diffuse rays straight
-    through, so what is under or behind it stays lit: a lens, or a dome over an eye. How much of a true glass's
-    mirror it keeps (a reflection of the sky can veil what is seen through it):
+    through, so what is under or behind it stays lit: a lens, or a dome over an eye. ior: its index of refraction,
+    1.45 by default (glass; an eye's cornea is about 1.376). How much of a true glass's mirror it keeps (a reflection
+    of the sky can veil what is seen through it):
       neither given     none: a Refraction BSDF alone;
       mirror            that share everywhere, 0 none to 1 all (a Glass BSDF mixed in by it);
       mirror_rise       (y0, y1) in the object's own units: none where its own Y is below y0, rising smoothly to all
                         at y1, so only one side of a lens catches the sky.
-    Raises ValueError when both are given."""
+    Raises ValueError when both are given, and for a mirror outside 0 to 1."""
     if mirror is not None and mirror_rise is not None:
         raise ValueError("mat_clear_glass: give mirror or mirror_rise, not both")
+    if mirror is not None and not 0.0 <= mirror <= 1.0:
+        raise ValueError(f"mat_clear_glass: mirror {mirror} is outside 0 to 1")
     m, N = material(name)
     bend = N.new("ShaderNodeBsdfRefraction", inputs={"Color": (1, 1, 1, 1), "Roughness": 0.0, "IOR": ior})
     seen = bend.outputs[0]

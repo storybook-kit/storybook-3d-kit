@@ -123,6 +123,23 @@ class ClearGlass(unittest.TestCase):
             core.mat_clear_glass("clear-test.both", 1.5, mirror=0.5, mirror_rise=(0.0, 1.0))
         self.assertIsNone(bpy.data.materials.get("clear-test.both"))
 
+    def test_a_mirror_outside_0_to_1_is_refused_and_its_ends_are_not(self):
+        for mirror in (-0.1, 1.2):
+            with self.assertRaises(ValueError):
+                core.mat_clear_glass("clear-test.out", mirror=mirror)
+        self.assertIsNone(bpy.data.materials.get("clear-test.out"))
+        for mirror in (0.0, 1.0):
+            lens = self.seen(core.mat_clear_glass(f"clear-test.end{mirror:g}", mirror=mirror))
+            self.assertEqual(lens.inputs[0].default_value, mirror)
+
+    def test_the_index_of_refraction_is_glasss_by_default(self):
+        for kw in ({}, {"mirror": 0.5}):
+            m = core.mat_clear_glass(f"clear-test.ior{len(kw)}", **kw)
+            iors = [n.inputs["IOR"].default_value for n in m.node_tree.nodes if "IOR" in n.inputs]
+            self.assertEqual(len(iors), 1 + len(kw))                          # the refraction, and the glass mixed in
+            for ior in iors:
+                self.assertAlmostEqual(ior, 1.45, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()
