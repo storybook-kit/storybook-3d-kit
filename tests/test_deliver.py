@@ -126,6 +126,15 @@ class SceneScript(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("rendered by film3d, which the release does not install", problems[0])
 
+    def test_an_edition_names_one_command(self):
+        problems = []
+        self.assertEqual(deliver.edition_command([{"cli": "film3d"}, {"cli": "film3d"}], problems), "film3d")
+        self.assertEqual(deliver.edition_command([{}, {"cli": "storybook3d"}], problems), "storybook3d")
+        self.assertEqual(problems, [])
+        self.assertIsNone(deliver.edition_command([{"cli": "film3d"}, {}], problems))
+        self.assertEqual(problems, ["picks.json: the picks were rendered by film3d and storybook3d; an edition's "
+                                    "toolchain.json gives one command"])
+
     def test_toolchain_gives_the_command(self):
         release = {k: "x" for k in ("kit", "version", "commit", "python", "platform", "wheel", "wheel_sha256",
                                     "requirements", "requirements_sha256", "pins")}

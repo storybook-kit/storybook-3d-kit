@@ -246,6 +246,17 @@ def script_for(stem, rec, release, title, edition, problems):
     return "".join(f"# {line}".rstrip() + "\n" for line in head) + text
 
 
+def edition_command(records, problems):
+    """The one command that rendered every pick of an edition (a record without "cli" is storybook3d's), or None with
+    a line in problems when the picks name more than one: toolchain.json gives one command for the edition."""
+    commands = sorted({rec.get("cli", "storybook3d") for rec in records})
+    if len(commands) > 1:
+        problems.append(f"picks.json: the picks were rendered by {' and '.join(commands)}; an edition's "
+                        "toolchain.json gives one command")
+        return None
+    return commands[0] if commands else None
+
+
 def toolchain(release, command):
     """toolchain.json for an edition whose pages `command` renders from the release."""
     if release.get("dirty"):
@@ -296,18 +307,15 @@ def main():
             release = json.loads(a.release.read_text())
             recs = {stem: json.loads((art / f"{stem}.json").read_text())
                     for stem in (name.rsplit(".", 1)[0] for name in picks.values())}
-            commands = sorted({rec.get("cli", "storybook3d") for rec in recs.values()})
-            if len(commands) > 1:
-                problems.append(f"picks.json: the picks were rendered by {' and '.join(commands)}; an edition's "
-                                "toolchain.json gives one command")
-            tc = toolchain(release, commands[0])
+            command = edition_command(recs.values(), problems)
+            tc = toolchain(release, command or "storybook3d")
             title = re.search(r"^# (.+)$", (book / "manuscript.md").read_text(), re.M).group(1).strip()
             scripts = {}
             for stem, rec in recs.items():
                 text = script_for(stem, rec, release, title, a.edition, problems)
                 if text is not None:
                     scripts[stem] = text
-            if len(scripts) == len(picks) and len(commands) == 1:
+            if len(scripts) == len(picks) and command is not None:
                 for stem, text in scripts.items():
                     (art / f"{stem}.py").write_text(text)
                 (art / "toolchain.json").write_text(json.dumps(tc, indent=2) + "\n")
