@@ -156,13 +156,84 @@ class DesignOverrides(unittest.TestCase):
                                  ("clover", {"vary": 1.0}, "worker"),
                                  ("worker", {"curl_radius": 0.4}, "curl=True"),
                                  ("clover", {"curl_radius": 0.0}, "above 0"),
-                                 ("clover", {"antenna_width": -1.0}, "above 0")):
+                                 ("clover", {"antenna_width": -1.0}, "above 0"),
+                                 ("clover", {"vein_width": 0.0}, "above 0"),
+                                 ("clover", {"vein_alpha": 0.0}, r"\(0, 1\]"),
+                                 ("clover", {"vein_alpha": None}, r"\(0, 1\]"),
+                                 ("clover", {"rim_alpha": 1.5}, r"\(0, 1\]"),
+                                 ("clover", {"vein_color": "brown"}, "rrggbb"),
+                                 ("clover", {"vein_color": "#7a4a2"}, "rrggbb")):
             with self.subTest(over=over), self.assertRaisesRegex(ValueError, says):
                 bee.design_for(kind, **over)
 
     def test_make_bee_refuses_before_building(self):
         with self.assertRaisesRegex(ValueError, "curl_radus"):
             bee.make_bee(None, "clover", design={"curl_radus": 0.4})
+
+
+class WingVeins(unittest.TestCase):
+    """vein_width, vein_color, vein_alpha and rim_alpha: the defaults build the veins as before; the numbers thin
+    the veins, change their material, and draw the rim apart."""
+
+    def test_wing_geo_is_its_parts_merged(self):
+        for kind, side, wear in (("fore", "L", 0.0), ("hind", "R", 0.0), ("fore", "R", 1.0)):
+            sheet, veins = bee.wing_geo(kind, side, wear)
+            sheet2, tubes, edge = bee.wing_parts(kind, side, wear)
+            merged = bee._merge(tubes + [edge])
+            self.assertTrue(np.array_equal(veins.verts, merged.verts))
+            self.assertTrue(np.array_equal(veins.quads, merged.quads))
+            self.assertTrue(np.array_equal(sheet.verts, sheet2.verts))
+
+    def test_vein_width_thins_the_veins_not_the_rim(self):
+        _, wide, rim = bee.wing_parts("fore", "L")
+        _, thin, rim2 = bee.wing_parts("fore", "L", vein_width=0.5)
+        self.assertTrue(np.array_equal(rim.verts, rim2.verts))
+        for a, b in zip(wide, thin):
+            mid_a, mid_b = a.verts.mean(0), b.verts.mean(0)
+            spread_a = np.linalg.norm(a.verts - mid_a, axis=1).max()
+            spread_b = np.linalg.norm(b.verts - mid_b, axis=1).max()
+            self.assertLessEqual(spread_b, spread_a)
+            self.assertFalse(np.allclose(a.verts, b.verts))
+
+    def _build(self, design):
+        import bpy
+        coll = bpy.data.collections.new("vein-test")
+        bpy.context.scene.collection.children.link(coll)
+        root = bee.make_bee(coll, "clover", "stand", lod=1, name="VeinTest", design=design)
+        names = {o.name for o in coll.all_objects}
+        mats = {o.name: o.active_material for o in coll.all_objects if ".veins." in o.name or ".rim." in o.name}
+        return coll, root, names, mats
+
+    def _drop(self, coll):
+        import bpy
+        for ob in list(coll.all_objects):
+            bpy.data.objects.remove(ob)
+        bpy.data.collections.remove(coll)
+
+    def test_defaults_keep_one_opaque_vein_object_per_wing(self):
+        coll, root, names, mats = self._build(None)
+        try:
+            self.assertFalse([n for n in names if ".rim." in n])
+            self.assertEqual(len([n for n in names if ".veins." in n]), 4)
+            self.assertTrue(all(m.name == "VeinTest.vein" for m in mats.values()))
+        finally:
+            self._drop(coll)
+
+    def test_drawn_veins_and_a_rim_apart(self):
+        coll, root, names, mats = self._build({"vein_width": 0.7, "vein_color": "#7a4a20", "vein_alpha": 0.4,
+                                               "rim_alpha": 0.55})
+        try:
+            self.assertEqual(len([n for n in names if ".rim." in n]), 4)
+            veins = {m for n, m in mats.items() if ".veins." in n}
+            rims = {m for n, m in mats.items() if ".rim." in n}
+            self.assertEqual(len(veins), 1)
+            self.assertEqual(len(rims), 1)
+            for m, alpha in ((veins.pop(), 0.4), (rims.pop(), 0.55)):
+                mix = [n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeMixShader"]
+                self.assertEqual(len(mix), 1)
+                self.assertAlmostEqual(mix[0].inputs[0].default_value, alpha, places=6)
+        finally:
+            self._drop(coll)
 
 
 class CurlFace(unittest.TestCase):
