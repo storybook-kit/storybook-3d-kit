@@ -1,6 +1,6 @@
 """The bee's upper lid (_lid_threshold turns eye_open, the share of the eye that shows to someone looking at the face,
 into the cap threshold the lid mesh is cut at), the curl, design overrides, wing veins, and changing a built bee
-(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz)."""
+(bent, bend_tail, lengthen, tail_tip, milky_wings, drop_fuzz) and the court round her (swarm.court)."""
 import math
 import unittest
 
@@ -330,8 +330,8 @@ class Bent(unittest.TestCase):
 
 
 class ChangingBuilt(unittest.TestCase):
-    """lengthen, bend_tail and tail_tip agree with each other on a built queen; milky_wings and drop_fuzz take what
-    they say and refuse a bee without it."""
+    """lengthen, bend_tail and tail_tip agree with each other on a built queen; milky_wings, drop_fuzz and
+    swarm.without_fuzz take what they say and refuse a bee without it; swarm.court stands round her."""
     POSE = dict(preset="lay", ground=1.9, pitch=6.0, abdomen_curl=10.0)
 
     def setUp(self):
@@ -408,6 +408,31 @@ class ChangingBuilt(unittest.TestCase):
         self.assertTrue(all(o.data.materials[0] == film for o in wings))
         with self.assertRaises(ValueError):
             bee.milky_wings([self.queen("ChangeCrowd")], 0.1, "change-test.wing.crowd")
+
+    def test_without_fuzz(self):
+        from storybook3d.cast import swarm
+        variants, _ = swarm.sources(self.coll, [(bee.pose("stand"), 1.0)], 1, "change-test.crowd")
+        bare = swarm.without_fuzz(variants)
+        self.assertEqual([o.type for o in variants[0] if o not in bare[0]], ["CURVES"])
+        self.assertTrue(bare[0])
+
+    def test_court_stands_round_a_lengthened_queen_and_keeps_her_clear(self):
+        import bpy
+        from storybook3d.cast import swarm
+        root = self.queen("ChangeCourtQueen")
+        bee.lengthen(root, 1.2)
+        roots, clear = swarm.court(self.coll, root, seed=3, name="change-test.att", cell=0.12, fuzz_density=20.0)
+        self.assertEqual([r.name for r in roots], [f"change-test.att.{k}" for k in range(7)]
+                         + ["change-test.att.feed.0", "change-test.att.feed.1"])
+        self.assertIsNotNone(bpy.data.objects.get("change-test.att.drop"))
+        info = bee.rig(root)
+        centre, n = info["location"], info["normal"]
+        for r in roots:                                            # all on her surface, none on top of her
+            p = bee.rig(r)["location"]
+            self.assertAlmostEqual(float((p - centre) @ n), 0.0, places=6)
+            self.assertGreater(float(np.linalg.norm(p - centre)), 3.0)
+        far = centre + bee.world_matrix(root)[:3, 0] * 40.0
+        self.assertEqual(clear(np.array([centre, far])).tolist(), [True, False])
 
 
 if __name__ == "__main__":

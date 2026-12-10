@@ -6,6 +6,7 @@ built bees that stand round a hero (the Queen's attendants, the sisters round a 
     rows = fanning_rows(collection, patch, rows=2, per_row=9, seed=2)
     sky = sky_stream(collection, entrance, 400, seed=3)
     ring = attendants(queen_root, n=8, seed=1)
+    roots, clear = court(collection, queen_root)                    # a court that reads from across the page
 
 A crowd is a handful of pose variants (`sources`), each built once at level of detail 2 by `bee.crowd_source` and
 instanced through geometry nodes (`core.scatter`), with a seeded heading, size and tint per bee, so several thousand
@@ -13,7 +14,9 @@ cost little more memory than the handful. Units are bee units. Every random choi
 
 Placement helpers: `Patch` (a rectangle on a plane), `scatter_points` (random points with a minimum spacing and
 keep-out regions), the facing rules `facing_toward`, `facing_along`, `facing_random`, and `place` (instance sources
-at points with headings on a surface) / `place_flying`.
+at points with headings on a surface) / `place_flying`; `without_fuzz` (sources for a crowd too small for fuzz).
+Rings: `ring`, `attendants` and `watchers` stand close round a hero; `court` places the Queen's attendants to read
+from across a page and says where a crowd round them must keep clear (sets.cutaway.crowd's keep_out).
 """
 import math
 
@@ -371,6 +374,92 @@ def attendants(queen_root, n=8, seed=1, collection=None, lod=1, feed=2, touch=0.
         roots.append(r)
         drops.append(bee.nectar_drop(collection, queen_root, r, radius=0.13, name=f"{name}.drop.{k}"))
     return roots, drops
+
+
+def court(collection, queen, sides=((0.04, 0.37, 0.69, 1.0), (0.16, 0.56, 0.93)), gap=4.2, margin=4.0, seed=3,
+          scale=0.95, name="attendant", **bee_args):
+    """The Queen's court placed to read from across a page (attendants is the close-up ring): workers (lod 1) in a
+    loose ring round her on the same surface, every one facing her with her head level, a clear strip of comb
+    between their faces and her flank that their antennae reach across (`gap` units from her outline to the point
+    under each one's thorax; about seven in ten touch her); two more at her head, the first mouth to mouth with her
+    passing food with a drop of it between them ('<name>.drop'), the second a step back waiting her turn. The comb
+    behind her tail is left open, so the cell she is laying into shows. Works on a queen as she is now (lengthen).
+
+    sides: for her left and her right, where along that flank each worker stands (0 beside her head .. 1 beside her
+    tail). Names: '<name>.<k>' round her, '<name>.feed.0' and '.1' at her head. bee_args go to make_bee (cell,
+    fuzz_density, ...). Returns (roots, clear): clear(world points on the surface) is True where a house bee standing
+    there would come within `margin` units of the court, of the Queen or of the open comb behind her."""
+    rng = np.random.default_rng([seed, 31])
+    info = bee.rig(queen)
+    M = bee.world_matrix(queen)
+    loc, nrm, s = info["location"], info["normal"], info["scale"]
+    back = kit.unit(M[:3, 1] - nrm * (M[:3, 1] @ nrm))
+    left = np.cross(back, nrm)
+    ry = float(info["body"].abd_r[1])
+    head_y = float((bee.body_point(queen, "head", (0.0, -bee.HEAD_R[1], 0.0)) - loc) @ back)
+    tail_y = float((bee.body_point(queen, "abdomen", (0.0, ry, 0.0)) - loc) @ back)
+    mid, half, wide = 0.5 * (head_y + tail_y), 0.5 * (tail_y - head_y), 1.0 * s
+    high = nrm * (info["ground"] * s * 0.95)                              # the height of her flank over the comb
+    mouth = bee.mouth_point(queen)
+
+    def outline(t):
+        """A point of her outline (an ellipse round her axis) and the unit normal to it there, in (left, back)."""
+        e = np.stack([wide * np.sin(t), mid - half * np.cos(t)], -1)
+        n = np.stack([np.sin(t) / wide, -np.cos(t) / half], -1)
+        return e, n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+    ts = np.radians(np.linspace(46.0, 150.0, 400))                        # the flank, short of the open comb behind her
+    e, n = outline(ts)
+    run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(e + n * gap, axis=0), axis=1))])
+    roots, k = [], 0
+    for sign, places in zip((1.0, -1.0), sides):
+        for f in places:
+            t = float(np.interp(f * run[-1], run, ts))
+            touch = rng.random() < 0.7
+            g = gap + (rng.uniform(-0.45, -0.2) if touch else rng.uniform(0.2, 0.7))
+            (ex, ey), (nx, ny) = outline(t)
+            p = loc + left * sign * (ex + nx * g) + back * (ey + ny * g)
+            on_axis = float(np.clip(ey + ny * g, head_y + 0.9 * s, tail_y - 1.6 * s))
+            ps = bee.pose("attend", head_nod=float(rng.uniform(-3.0, 2.0)), head_turn=float(rng.uniform(-6.0, 6.0)),
+                          pitch=float(rng.uniform(2.0, 5.0)))
+            if touch:
+                ps["antenna_target"] = loc + back * (0.7 * on_axis + 0.3 * ey) + left * sign * (0.8 * ex) + high
+            roots.append(bee.make_bee(collection, "worker", ps, ("neutral", "approving", "warm_smile")[k % 3],
+                                      seed=seed * 50 + k, lod=1, location=p, normal=nrm, heading=loc + back * on_axis - p,
+                                      scale=scale, name=f"{name}.{k}", **bee_args))
+            k += 1
+    flat = mouth - loc - nrm * ((mouth - loc) @ nrm)
+    for j, (turn, away) in enumerate(((24.0, 0.5), (-50.0, 3.4))):       # the two at her head
+        d = kit.unit(-back * math.cos(math.radians(turn)) + left * math.sin(math.radians(turn)))
+        size = bee.design_for("worker", seed * 50 + 40 + j)["size"] * scale
+        p = loc + flat + d * (2.3 * size + away)
+        if j == 0:                                                        # she reaches up: the Queen stands taller
+            ps = bee.pose("pass_nectar", pitch=10.0, head_nod=-8.0, tongue_target=mouth)
+            expr = dict(smile=0.5, mouth_open=0.6, eye_open=0.8)
+        else:
+            ps = bee.pose("attend", antenna_target=mouth + d * 0.6, pitch=4.0, head_nod=-2.0)
+            expr = "approving"
+        r = bee.make_bee(collection, "worker", ps, expr, seed=seed * 50 + 40 + j, lod=1, location=p, normal=nrm,
+                         heading=-d, scale=scale, name=f"{name}.feed.{j}", **bee_args)
+        if j == 0:
+            bee.nectar_drop(collection, mouth, r, radius=0.15, name=f"{name}.drop")
+        roots.append(r)
+    centres = np.array([bee.body_point(r, "thorax", (0.0, 1.0, 0.0)) for r in roots])
+    room = 3.4 * scale + 3.1 + margin                                     # half an attendant, the margin, half a house bee
+
+    def clear(points):
+        q = np.asarray(points, np.float64).reshape(-1, 3)
+        near = np.linalg.norm(q[:, None, :] - centres[None, :, :], axis=2).min(1) < room
+        along = np.clip((q - loc) @ back, head_y, tail_y + 3.0)
+        return near | (np.linalg.norm(q - loc - along[:, None] * back, axis=1) < wide + 4.0 + margin)
+
+    return roots, clear
+
+
+def without_fuzz(variants):
+    """The variants of sources() without each one's hint of fuzz (its curves object), for a crowd too small on the
+    page for the fuzz to show."""
+    return [[ob for ob in objs if ob.type != "CURVES"] for objs in variants]
 
 
 def watchers(collection, dancer_root, n=6, seed=1, lod=1, gap=3.2, name="watcher", **bee_args):
