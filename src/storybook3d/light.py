@@ -1,5 +1,5 @@
-"""Outdoor light by time of day: a painted sky with a sun glow, haze and clouds, a sun lamp, a soft fill, and haze
-over distance.
+"""Outdoor light by time of day (a painted sky with a sun glow, haze and clouds, a sun lamp, a soft fill, and haze
+over distance), and the lamps a page aims itself.
 
     rig = light.outdoor("late_morning", sun_azimuth=235.0)
 
@@ -17,6 +17,14 @@ overridden by keyword). Each call makes:
 
 Clouds and the words band: `cloud_band` = (lowest, highest) elevation in degrees where clouds may appear. A spread
 keeps its words band calm by setting the highest elevation below the band (frame.ray gives the elevation of a pixel).
+
+Lamps a page aims itself, each set by what arrives on its axis, in the sun lamp's units (sun=) or as a share of a
+bright studio key (studio=, as sets.hive.LIGHT's levels):
+  lamp(name, at, to, size, color, sun= or studio=)    a soft disc lamp
+  spot(name, at, to, color, sun= or studio=, cone=)   a spot lamp that lights only what is inside its cone
+Neither is linked to objects. Linked lamps gave two different pictures from one build across fresh processes, and
+tools/deliver.py refuses a page that has any: a page keeps a lamp off what it must not light by where the lamp
+stands, how wide it opens and how far it is (its light falls off with the square of the distance).
 """
 import math
 from types import SimpleNamespace
@@ -55,6 +63,9 @@ PRESETS = {
         haze="#efe1c5", haze_density=2.2e-5, clouds=0.30, cloud_lit="#fff4e0", cloud_shade="#c9c4c9", exposure=0.4),
 }
 HAZE_GROUP = "kit.haze"
+# watts per square unit of distance for a studio level of 1 (lamp(studio=1) at D units is a disc lamp of STUDIO * D**2
+# watts): on the lamp's axis that is a sun lamp of strength STUDIO / pi, about 6.4
+STUDIO = 20.0
 # how much of the sky's colour its light on the scene keeps (the camera still sees the full colour): below 1, white
 # things in shade stay a cool white instead of going blue
 SKY_LIGHT_SATURATION = 0.55
@@ -159,6 +170,72 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
     ob = kit.sun_light(name, toward, strength, color, 40.0, collection, receivers=coll)
     ob.data.use_shadow = False
     ob.data.specular_factor = 0.0
+    return ob
+
+
+# ------------------------------------------------------------------------------------------------- lamps a page aims
+
+
+def _on_axis(at, to, sun, studio, point):
+    """A lamp's power in watts for what arrives at `to` on its axis (see lamp and spot); point: a point or spot
+    lamp rather than a disc."""
+    if (sun is None) == (studio is None):
+        raise ValueError("give one of sun and studio: what arrives on the lamp's axis, in one of the two units")
+    d = np.asarray(at, np.float64) - np.asarray(to, np.float64)
+    dd = float(d @ d)
+    # a disc lamp of P watts gives on its axis what a sun lamp of P / (pi D**2) gives, a point or spot lamp what a
+    # disc lamp of P / 4 gives (Cycles 5.3, measured against a sun lamp on a white plane)
+    if studio is not None:
+        return (4.0 * STUDIO * dd * studio) if point else (STUDIO * dd * studio)
+    return (4.0 * math.pi * dd * sun) if point else (sun * math.pi * dd)
+
+
+def lamp(name, at, to, size, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, spread=180.0, glossy=True, specular=1.0,
+         camera=False, collection=None):
+    """A soft disc lamp `size` units across at `at`, aimed at `to`, set by what arrives at `to` on its axis. Give one
+    of:
+      sun     in the sun lamp's units: what a sun lamp of this strength gives a surface square to it (a disc lamp of
+              sun * pi * D**2 watts, D units off);
+      studio  a share of a bright studio key, as sets.hive.LIGHT's levels are (STUDIO * D**2 * studio watts; a level
+              of 1 is a sun of about 6.4).
+    spread: degrees. Cycles keeps a disc lamp's power when its spread narrows, which makes it brighter on its axis by
+    tan(s) / (tan(s) - s) for half the spread s (about 54 times at 27 degrees); the power is divided by that, so what
+    arrives on the axis does not depend on the spread (within 4 % down to 27 degrees, measured). glossy: whether
+    shiny surfaces see the lamp (its highlight and its image); specular: the lamp's specular factor; camera: whether
+    the camera sees its disc (Blender's default for a lamp: no). Not linked to objects (see the module docstring).
+    Returns the lamp object."""
+    power = _on_axis(at, to, sun, studio, point=False)
+    h = math.radians(spread) / 2.0
+    gain = 1.0 if spread > 179.0 else math.tan(h) / (math.tan(h) - h)
+    ob = kit.area_light(name, tuple(float(v) for v in at), tuple(float(v) for v in to), size, power / gain, color,
+                        collection=collection, spread=spread, specular=specular, glossy=glossy)
+    ob.visible_camera = camera
+    return ob
+
+
+def spot(name, at, to, color=(1.0, 1.0, 1.0), *, sun=None, studio=None, cone=30.0, blend=0.5, soft=0.0, glossy=True,
+         specular=1.0, camera=False, collection=None):
+    """A spot lamp at `at` aimed at `to` that lights only what is inside its cone, `cone` degrees across with its
+    edge faded over the share `blend` of it, set by what arrives at `to` on its axis in the units lamp() takes: sun
+    (a spot of 4 pi D**2 sun watts, D units off) or studio (4 STUDIO D**2 studio watts). A point or spot lamp of P
+    watts gives on its axis what a disc lamp of P / 4 gives. soft: the lamp's radius in units (the softness of its
+    shadows). glossy, specular, camera: as lamp() takes them.
+
+    Cycles masks every ray from the lamp's sphere by its own angle to the axis, so the radius blurs the cone: at the
+    distance D only what is within D tan(cone / 2) - soft of the axis gets the whole lamp, and the light ends at
+    D tan(cone / 2) + soft. A lamp whose radius is as large as its cone's reach lights its target with a share of
+    what was asked and spills far outside the cone. Not linked to objects (see the module docstring). Returns the
+    lamp object."""
+    L = bpy.data.lights.new(name, "SPOT")
+    L.energy = _on_axis(at, to, sun, studio, point=True)
+    L.color = color
+    L.spot_size, L.spot_blend, L.shadow_soft_size = math.radians(cone), blend, soft
+    L.specular_factor = specular
+    ob = kit.add_object(name, L, collection)
+    ob.location = tuple(float(v) for v in at)
+    kit.aim(ob, tuple(float(v) for v in to))
+    ob.visible_glossy = glossy
+    ob.visible_camera = camera
     return ob
 
 
