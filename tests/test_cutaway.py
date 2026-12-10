@@ -53,8 +53,14 @@ class Cutaway(unittest.TestCase):
         brood = cutaway.patches(self.face, 0.3, seed=4, size=6.0, on=("capped_brood", "larva", "egg"), pull=0.5)
         in_brood = self.face.holds(x, z, ("capped_brood", "larva", "egg")) & deep
         self.assertGreater(float((~brood(on[in_brood])).mean()), 0.3)
+
+    def test_patches_refuses_a_share_outside_0_1_and_no_full_depth_comb(self):
+        for share in (-0.1, 1.5):
+            with self.assertRaises(ValueError):
+                cutaway.patches(self.face, share, seed=4)
+        shallow = hive.Face(self.sheet, seed=3, full=1.01)            # no rim reaches past the highest one
         with self.assertRaises(ValueError):
-            cutaway.patches(self.face, 1.5, seed=4)
+            cutaway.patches(shallow, 0.3, seed=4)
         with self.assertRaises(ValueError):
             cutaway.patches(self.face, 0.3, seed=4, within=lambda x, z: np.zeros(len(x), bool))
 
