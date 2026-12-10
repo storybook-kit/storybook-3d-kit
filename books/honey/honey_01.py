@@ -469,35 +469,39 @@ def _glass_alone(g, p):
 
 
 def _model(g, p):
-    """Behind the glass: the clover head and Clover, a model larger than life that only the glass shows."""
-    coll, gl, eye, lens_at, away = bpy.context.scene.collection, p.gl, p.st.eye, p.lens_at, p.away
-    model = []
+    """Behind the glass: a model larger than life that only the glass shows. Clover on her clover head
+    (_on_the_flower), the clover leaves close behind her (_backdrop) and the patch out of focus behind them (_bowl)."""
+    gl, eye, lens_at = p.gl, p.st.eye, p.lens_at
     focal = g("focal", 100.0) * gl["scale"]
     sc = g("hero_scale", 5.8)
+    rt, fw = np.array([1.0, 0.0, 0.0]), unit(np.array([p.away[0], p.away[1], 0.0]))    # across, and away level
+    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
+    model = _on_the_flower(g, p, focal, sc, rt, fw, petal)
+    model += [_backdrop(g, p, focal, rt, fw, leafy), _bowl(g, p, focal, rt)]
+    _only_through_glass(model)
+    # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
+    behind, far = g("behind", 0.66), float(np.linalg.norm(lens_at - eye))
+    p.clover_ppu = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
+
+
+def _on_the_flower(g, p, focal, sc, rt, fw, petal):
+    """The clover head, `sc` times life size, its top a little above the lens's axis so she fills the glass, and
+    Clover on it: side on, turned a little to the camera, her left side (the curled antenna) nearest, her tongue in a
+    floret, a little of her yellow dust on the florets she has walked over, a glint painted in each eye (she is seen
+    through the glass: "the camera" is the lens). Returns what it built that the camera sees."""
+    coll, lens_at, away = bpy.context.scene.collection, p.lens_at, p.away
     radius = g("ball_radius", 4.4)
     ball = flora.clover_ball(np.random.default_rng([101, 1]), radius, 150, CLOVER)
     ball_top = float(ball.verts[:, 2].max())
-    # the point of the model on the lens's axis: a little above the top of the flower, so she fills the glass
     on_axis = lens_at + away * g("behind", 0.66) * focal
     top = on_axis - UP * sc * g("view_above", 1.0) + np.array([g("hero_dx", -5.0), 0.0, 0.0])
     centre = top - UP * sc * ball_top
     hero = kit.empty("hero", coll, matrix=kit.frame(centre, np.eye(3) * sc))
-    petal, leafy = flora.shared_material("petal"), flora.shared_material("leafy")
-    parts = [ball.to_object("hero.flower", coll, hero, petal)]
-    # Clover: side on, turned a little to the camera, her left side (the curled antenna) nearest
-    rt = np.array([1.0, 0.0, 0.0])
-    fw = unit(np.array([away[0], away[1], 0.0]))
+    flower = ball.to_object("hero.flower", coll, hero, petal)
     turn = math.radians(g("clover_turn", 42.0))
     facing = -rt * math.cos(turn) - fw * math.sin(turn)
     S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, facing)                         # her left, her back, up
     sink = g("sink", 0.05)
-
-    def foot(which, side):
-        sx = 1.0 if side == "L" else -1.0
-        x, y = sx * FEET[which][0], FEET[which][1]
-        p = S[:, 0] * x + S[:, 1] * y
-        return ("foot", x, y, kit.height_on(ball, p[:2], 0.36) - ball_top + sink - 0.02)
-
     sip_at = S[:, 1] * -g("sip_ahead", 2.25) + S[:, 0] * g("sip_left", 0.25)      # the floret she is drinking from
     sip_at = top + sc * (sip_at + UP * (kit.height_on(ball, sip_at[:2], 0.36) - ball_top - 0.10))
     # her left antenna is lifted up and forward, across the camera's line of sight and a little toward the camera:
@@ -510,7 +514,7 @@ def _model(g, p):
                     wings={"hind": (20.0, 66.0, -4.0)}, abdomen_curl=g("abdomen_curl", -6.0), clearance=False,
                     antenna_fwd=g("antenna_fwd", 10.0), antenna_perk=g("antenna_perk", 12.0),
                     tongue_target=tuple(sip_at), antenna_target={"L": tuple(curl_at)},
-                    legs={f"{w}.{s}": foot(w, s) for w in ("front", "mid", "hind") for s in ("L", "R")})
+                    legs=bee.feet_on(ball, S, FEET, sink, 0.36))
     bee_face = dict(eye_open=g("clover_eye_open", 0.97), eye_size=g("clover_eye_size", 1.1),
                     smile=g("clover_smile", 0.6), mouth_open=g("clover_mouth", 0.0), mouth_width=0.8,
                     brow_tilt=g("clover_brow", 2.0), lower_lid=g("clover_lower_lid", 0.22), blush=1.2)
@@ -520,15 +524,20 @@ def _model(g, p):
                           heading=tuple(facing), scale=sc, name="Clover", fuzz_density=g("fuzz_density", 2800.0),
                           fuzz_width=g("fuzz_width", 1.55), cell=g("skin_cell", 0.03),
                           design={"curl_radius": g("curl_radius", 0.40)})
-    # a little of her yellow dust on the florets she has walked over
-    rng = np.random.default_rng([101, 9])
-    r_out = np.linalg.norm(ball.verts, axis=1)
-    near_top = smoothstep(0.55 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.8 * ball_top)
-    pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 90)), rng, weight=near_top)
-    parts.append(bee.grains(pts + nrm * 0.03, rng, (0.030, 0.056)).to_object("hero.pollen", coll, hero,
-                                                          bpy.data.materials["Clover.dust"]))
-    # clover leaves close behind her, inside the focal length (farther back the lens would turn them over): the
-    # green she is seen against. Life size; the lens enlarges them more than it does her
+    dust = bee.dust_on(ball, g("dust_on_flower", 90), np.random.default_rng([101, 9]), (0.030, 0.056)).to_object(
+        "hero.pollen", coll, hero, bpy.data.materials["Clover.dust"])
+    shading.rescale_materials(list(clover.children_recursive) + [dust], sc)     # her dust too
+    glints = eyes.aimed_glints(bee.eye_objects(clover), lambda out, at: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
+                                                                         0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
+                               g("glint_size", 0.17), _mat_glint(g))
+    _key.update({"Clover": clover})
+    return [flower, dust] + [o for o in clover.children_recursive if o.type in {"MESH", "CURVES"}] + glints
+
+
+def _backdrop(g, p, focal, rt, fw, leafy):
+    """Clover leaves close behind her, inside the focal length (farther back the lens would turn them over): the
+    green she is seen against. Life size; the lens enlarges them more than it does her. Returns the object."""
+    coll, lens_at, away = bpy.context.scene.collection, p.lens_at, p.away
     back = lens_at + away * g("backdrop", 0.79) * focal
     leaves = []
     for i, (dx, dz, deeper, spin, tilt, size) in enumerate((
@@ -541,10 +550,15 @@ def _model(g, p):
         lf = Geo(lf.verts - middle, lf.quads, lf.tris, dict(lf.attrs))
         R = np.stack([rt, fw, UP], 1) @ rot("x", tilt) @ rot("z", spin)          # the leaf's face tipped toward the camera
         leaves.append(lf.transformed(kit.frame(back + rt * dx + UP * dz + fw * deeper, R)))
-    parts.append(Geo.merge(leaves).to_object("hero.leaves", coll, None, leafy))
-    parts[-1].visible_shadow = False
-    # and behind the leaves the patch itself, out of focus: a shallow bowl of sunlit and shaded greens that shows
-    # its own colour whatever the light, so nothing of the far garden comes through the glass upside down
+    ob = Geo.merge(leaves).to_object("hero.leaves", coll, None, leafy)
+    ob.visible_shadow = False
+    return ob
+
+
+def _bowl(g, p, focal, rt):
+    """Behind the leaves, the patch itself out of focus: a shallow bowl of sunlit and shaded greens that shows its own
+    colour whatever the light, so nothing of the far garden comes through the glass upside down. Returns it."""
+    coll, lens_at, away = bpy.context.scene.collection, p.lens_at, p.away
     bowl_at = lens_at + away * g("bowl", 0.86) * focal
 
     def bowl(u, v):
@@ -562,19 +576,7 @@ def _model(g, p):
     Nb.output(Nb.new("ShaderNodeEmission", inputs={"Color": Nb.attr("col", "Color"), "Strength": 1.0}).outputs[0])
     bowl_ob = flora.paint(dome, col).to_object("hero.bowl", coll, None, m_bowl)
     bowl_ob.visible_shadow = bowl_ob.visible_diffuse = bowl_ob.visible_glossy = False
-    parts.append(bowl_ob)
-    bpy.context.view_layer.update()
-    model = [o for o in parts + list(clover.children_recursive) if o.type in {"MESH", "CURVES"}]
-    shading.rescale_materials(list(clover.children_recursive) + [bpy.data.objects["hero.pollen"]], sc)   # her dust too
-    # the white glint in each eye, painted on (she is seen through the glass: "the camera" is the lens)
-    model += eyes.aimed_glints(bee.eye_objects(clover), lambda out, at: (0.9 * out - 0.6 * away + 0.7 * UP + 0.35 * rt,
-                                                                         0.9 * out - 0.6 * away - 0.55 * UP - 0.3 * rt),
-                               g("glint_size", 0.17), _mat_glint(g))
-    _only_through_glass(model)
-    _key.update({"Clover": clover})
-    # pixels per unit of her own size, as the lens shows her (thin-lens estimate)
-    behind, far = g("behind", 0.66), float(np.linalg.norm(lens_at - eye))
-    p.clover_ppu = round(sc * g("lens_px", 452.0) / (2 * gl["lens_radius"]) / (1.0 - behind + behind * focal / far), 1)
+    return bowl_ob
 
 
 def _garden(g, p):

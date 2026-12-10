@@ -458,20 +458,12 @@ def _clover(g, s):
     facing = right * math.cos(turn) - fwd * math.sin(turn)
     S = bee.surface_basis((0.0, 0.0, 1.0), 0.0, facing)                             # her left, her back, up
     sink = g("sink", 0.04)
-
-    def foot(which, side):
-        sx = 1.0 if side == "L" else -1.0
-        x, y = sx * FEET[which][0], FEET[which][1]
-        p = S[:, 0] * x + S[:, 1] * y
-        return ("foot", x, y, kit.height_on(ball, p[:2], 0.34) - ball_top + sink - 0.02)
-
     pose = dict(preset="perch", pitch=g("clover_pitch", 13.0), head_turn=g("head_turn", -12.0),
                 head_nod=g("head_nod", -10.0), head_tilt=g("head_tilt", -5.0),
                 wing_raise=g("wing_raise", 50.0), wing_sweep=g("wing_sweep", 38.0), wing_twist=g("wing_twist", -16.0),
                 wing_droop=0.0, wings={}, abdomen_curl=g("abdomen_curl", -13.0), clearance=False,
                 antenna_perk=g("antenna_perk", 0.0), curl_face=tuple(cam_pos),
-                legs={"front.L": foot("front", "L"), "mid.L": foot("mid", "L"), "hind.L": foot("hind", "L"),
-                      "hind.R": foot("hind", "R"),
+                legs={**bee.feet_on(ball, S, FEET, sink, 0.34, ("front.L", "mid.L", "hind.L", "hind.R")),
                       # caught mid-comb: a front leg stopped in the air, a middle leg at the pellet on her back leg
                       "front.R": ("toe", g("paw_x", -0.95), g("paw_y", -1.70), g("paw_z", -0.80)),
                       "mid.R": ("toe", g("comb_x", -1.12), g("comb_y", 1.05), g("comb_z", -0.62))})
@@ -485,11 +477,9 @@ def _clover(g, s):
     # the pollen she shook loose when she tumbled in: grains on the florets round her feet, a few still in the air;
     # one kind of flower on one trip, so all of it is the yellow of her own dust
     rng = np.random.default_rng([707, 9])
-    r_out = np.linalg.norm(ball.verts, axis=1)
-    near_top = smoothstep(0.60 * ball_top, 0.97 * ball_top, ball.verts[:, 2]) * (r_out > 0.80 * ball_top)
-    pts, nrm, _ = kit.sample_surface(ball, int(g("dust_on_flower", 240)), rng, weight=near_top)
     yellow = bpy.data.materials["Clover.dust"]
-    bee.grains(pts + nrm * 0.03, rng, (0.030, 0.058)).to_object("hero.clover.pollen", coll, hero, yellow)
+    bee.dust_on(ball, g("dust_on_flower", 240), rng, (0.030, 0.058), crown=(0.60, 0.97)).to_object(
+        "hero.clover.pollen", coll, hero, yellow)
     n_air = int(g("motes", 10))
     if n_air:
         air = _pixels(cam, rng.uniform(250.0, 1420.0, n_air), rng.uniform(380.0, 930.0, n_air), d_c + rng.uniform(-5.0, 4.0, n_air))
