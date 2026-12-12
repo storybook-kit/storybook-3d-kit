@@ -52,7 +52,6 @@ tools/q .venv/bin/storybook3d render <shot.py> --out c.png --crop 2200,500,600,4
 .venv/bin/storybook3d build <shot.py> [--set key=value]                    # build only: boxes, problems, hash
 tools/q .venv/bin/storybook3d verify page.json                              # render again, compare hashes
 tools/q .venv/bin/storybook3d repeat <shot.py>                              # 5 small renders in new processes agree?
-make pages                                                 # each delivered page builds to its delivered build_sha256
 .venv/bin/python -m storybook3d.wordsband page.png [--where bottom] [--overlay mask.png]   # words band calm?
 ```
 
