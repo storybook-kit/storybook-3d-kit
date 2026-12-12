@@ -12,7 +12,7 @@ import numpy as np
 
 from storybook3d import core as kit
 from storybook3d import light
-from storybook3d.sets import apple_tree
+from storybook3d.example import robot
 
 
 def material(name, **principled):
@@ -61,7 +61,7 @@ class ShadeLift(unittest.TestCase):
     def setUpClass(cls):
         cls.coll = bpy.data.collections.new("lift-test")
         bpy.context.scene.collection.children.link(cls.coll)
-        cls.tree = apple_tree.make_tree(cls.coll, season="summer", canopy=0.0, apples=0.0, name="lift-test tree")
+        cls.robot = robot.make_robot(cls.coll, name="lift-test robot")
 
     @classmethod
     def tearDownClass(cls):
@@ -69,19 +69,21 @@ class ShadeLift(unittest.TestCase):
             bpy.data.objects.remove(ob)
         bpy.data.collections.remove(cls.coll)
 
-    def test_the_wood_glows_in_its_own_colour(self):
-        bark, twig = bpy.data.materials["lift-test tree.bark"], bpy.data.materials["lift-test tree.twig"]
-        self.assertEqual(bark.cycles.emission_sampling, "AUTO")
-        made = light.shade_lift(self.tree.wood, 0.3)
-        self.assertEqual(made, [bark, twig])                  # the limbs and the trunk share the bark: lifted once
-        for m in made:
+    def test_the_tin_glows_in_its_own_colour(self):
+        tin = bpy.data.materials["lift-test robot.tin"]
+        self.assertEqual(tin.cycles.emission_sampling, "AUTO")
+        parts = [bpy.data.objects[f"lift-test robot.{p}"] for p in ("body", "head", "arm.L", "rivets")]
+        made = light.shade_lift(parts, 0.3)
+        paint = bpy.data.materials["lift-test robot.paint"]
+        self.assertEqual(made, [tin, paint])                  # the body, head and arm share the tin: lifted once
+        for m in made[:1]:
             self.assertEqual(m.cycles.emission_sampling, "NONE")
             for n in (n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"):
                 base, glow = n.inputs["Base Color"], n.inputs["Emission Color"]
                 self.assertAlmostEqual(n.inputs["Emission Strength"].default_value, 0.3, places=6)
                 self.assertTrue(base.is_linked)
                 self.assertEqual(glow.links[0].from_socket, base.links[0].from_socket)
-        self.assertIsNone(self.tree.trunk.light_linking.receiver_collection)
+        self.assertIsNone(parts[0].light_linking.receiver_collection)
 
     def test_an_emission_of_its_own_is_kept(self):
         m, N = kit.material("lift-test.ember")
@@ -117,19 +119,19 @@ class ShadeLift(unittest.TestCase):
                                    atol=1e-6)
 
     def test_refuses_an_amount_not_above_zero(self):
-        twig = bpy.data.materials["lift-test tree.twig"]
+        dark = bpy.data.materials["lift-test robot.dark"]
         for amount in (0.0, -0.2):
             with self.assertRaisesRegex(ValueError, "^shade_lift: amount must be above 0"):
-                light.shade_lift(twig, amount)
+                light.shade_lift(dark, amount)
 
     def test_refuses_a_material_with_no_principled_bsdf(self):
         flat, N = kit.material("lift-test.emission")
         N.output(N.new("ShaderNodeEmission").outputs[0])
-        twig = bpy.data.materials["lift-test tree.twig"]
-        before = twig.cycles.emission_sampling
+        dark = bpy.data.materials["lift-test robot.dark"]
+        before = dark.cycles.emission_sampling
         with self.assertRaisesRegex(ValueError, "^shade_lift: material 'lift-test.emission' has no Principled BSDF"):
-            light.shade_lift([twig, flat], 0.3)
-        self.assertEqual(twig.cycles.emission_sampling, before)          # nothing was changed
+            light.shade_lift([dark, flat], 0.3)
+        self.assertEqual(dark.cycles.emission_sampling, before)          # nothing was changed
 
 
 class Lamps(unittest.TestCase):

@@ -105,20 +105,20 @@ class BuildOnly(unittest.TestCase):
             self.assertIn(f"  {label}: {box}", p.stdout)
 
     def test_layout_problems_exit_1(self):
-        p = run(BIN / "storybook3d", "build", SHOT, "--set", "bee_x=0")        # the bee in the fold strip
+        p = run(BIN / "storybook3d", "build", SHOT, "--set", "robot_x=0")      # the robot in the fold strip
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("layout:", p.stdout)
 
     def test_picture_problems_exit_1(self):
         p = run(BIN / "storybook3d", "build", "tests/shots/picture.py")
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn("picture: bee: 11 px wide, under a third of the 160 px canvas", p.stdout)
+        self.assertIn("picture: robot: 8 px wide, under a third of the 160 px canvas", p.stdout)
         self.assertNotIn("layout:", p.stdout)
 
     def test_names_linked_lamps(self):
         p = run(BIN / "storybook3d", "build", "tests/shots/linked.py")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("linked: key: lights only 'bee.only'", p.stdout)
+        self.assertIn("linked: key: lights only 'robot.only'", p.stdout)
 
     def test_render_without_a_camera_exits_2(self):
         with tempfile.TemporaryDirectory() as d:
@@ -187,7 +187,7 @@ class Functions(unittest.TestCase):
             self.assertEqual(rec["cli"], "film3d")
             self.assertEqual(rec["versions"]["film3d"], "0.1.0")
             self.assertIn("storybook3d", rec["versions"])
-            self.assertEqual(rec["layout"]["picture_problems"], ["bee: 11 px wide, under a third of the 160 px canvas"])
+            self.assertEqual(rec["layout"]["picture_problems"], ["robot: 8 px wide, under a third of the 160 px canvas"])
             again = call(f"print(json.dumps(cli.verify(record_path={str(out.with_suffix('.json'))!r})))")
             self.assertTrue(again["verified"]["identical"] and again["verified"]["same_build"])
             self.assertEqual(again, json.loads(out.with_suffix(".json").read_text()))
@@ -195,10 +195,10 @@ class Functions(unittest.TestCase):
     def test_hide_and_verify_hides_again(self):
         with tempfile.TemporaryDirectory() as d:
             hid, whole = Path(d) / "hid.png", Path(d) / "whole.png"
-            rec, plain = call(f"print(json.dumps([cli.render({SHOT!r}, {str(hid)!r}, threads=2, hide=['Clover']), "
+            rec, plain = call(f"print(json.dumps([cli.render({SHOT!r}, {str(hid)!r}, threads=2, hide=['Robot']), "
                               f"cli.render({SHOT!r}, {str(whole)!r}, threads=2)]))")
-            self.assertIn("Clover", rec["hidden"])
-            self.assertTrue(all(name.startswith("Clover") for name in rec["hidden"]))
+            self.assertIn("Robot", rec["hidden"])
+            self.assertTrue(all(name.startswith("Robot") for name in rec["hidden"]))
             self.assertEqual(plain["hidden"], [])
             self.assertNotEqual(rec["png_sha256"], plain["png_sha256"])
             self.assertNotEqual(rec["build_sha256"], plain["build_sha256"])    # the hash is of the scene rendered
@@ -223,7 +223,7 @@ class Functions(unittest.TestCase):
         self.assertEqual(report["canvas"], [160, 80])
         self.assertRegex(report["build_sha256"], "^[0-9a-f]{64}$")
         self.assertEqual(report["layout"]["problems"], [])
-        self.assertIn("bee", report["layout"]["boxes"])
+        self.assertIn("robot", report["layout"]["boxes"])
         self.assertEqual(report["no camera"], "the shot added no camera")
         parts = report["parts"]                                     # what build_sha256 is made of, part by part
         self.assertIn("object:camera", parts)
@@ -251,7 +251,7 @@ class RenderArgs(unittest.TestCase):
     """add_render_args and render_kwargs give a command built on storybook3d the arguments `storybook3d render` takes,
     turned into the same keyword arguments for render()."""
 
-    FLAGS = ["examples/clover_portrait.py", "--out", "out/clover.png", "--width", "1600", "--height", "800",
+    FLAGS = ["examples/robot_lineup.py", "--out", "out/robots.png", "--width", "1600", "--height", "800",
              "--scale", "0.5", "--crop", "10,20,300,200", "--samples", "16", "--adaptive-threshold", "0.02",
              "--threads", "4", "--seed", "3", "--no-denoise", "--set", "lod=1", "--set", "exposure=0.3"]
 
@@ -263,12 +263,12 @@ class RenderArgs(unittest.TestCase):
         own = argparse.ArgumentParser(prog="film3d")
         r = cli.add_render_args(own.add_subparsers(dest="cmd").add_parser("render"))
         r.add_argument("--hide", action="append", default=[])
-        return seen, cli.render_kwargs(own.parse_args(["render", *flags, "--hide", "Clover"]))
+        return seen, cli.render_kwargs(own.parse_args(["render", *flags, "--hide", "Robot"]))
 
     def test_every_flag(self):
         theirs, ours = self.kwargs(self.FLAGS)
         self.assertEqual(ours, theirs)
-        self.assertEqual(ours, {"shot": "examples/clover_portrait.py", "out": "out/clover.png", "width": 1600,
+        self.assertEqual(ours, {"shot": "examples/robot_lineup.py", "out": "out/robots.png", "width": 1600,
                                 "height": 800, "scale": 0.5, "crop": [10, 20, 300, 200], "samples": 16,
                                 "adaptive_threshold": 0.02, "threads": 4, "seed": 3, "denoise": False,
                                 "sets": ["lod=1", "exposure=0.3"]})

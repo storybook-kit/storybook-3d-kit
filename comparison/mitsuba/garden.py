@@ -1,7 +1,7 @@
 """Garden props as formulas: grass, white clover, lavender, borage, marigold, an old apple trunk with blossom.
 
 Every builder returns a dict of material key -> Geo (vertex-coloured), in a local frame with the plant's foot at
-the origin and +y up, in bee units. scene.py merges, places or instances them. Material keys: 'leaf' (thin,
+the origin and +y up, in bee units. A scene merges, places or instances them. Material keys: 'leaf' (thin,
 light passes through), 'petal' (thin, more translucent), 'solid' (stems, buds, centres), 'bark'.
 """
 import numpy as np

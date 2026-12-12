@@ -7,8 +7,6 @@ The same source, the same pinned versions and the same machine always give a byt
 No image-generation model is involved at any step, and nothing is fetched over the network while rendering. Every
 character, place and story in this repository is invented.
 
-![The same bee and garden built in four toolchains; Blender's Cycles was chosen](docs/comparison_sheet.webp)
-
 ## Determinism
 
 - **Versions:** Python 3.13, `bpy` 5.3.0, numpy 2.5.5 and Pillow 13.0.0, pinned exactly in `pyproject.toml` and
@@ -38,19 +36,13 @@ In a clone, with [uv](https://docs.astral.sh/uv/):
 
 ```
 uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "comparison" group adds Mitsuba)
-.venv/bin/storybook3d render examples/clover_portrait.py --out out/clover.png --scale 0.25 --samples 32
-.venv/bin/storybook3d build examples/clover_portrait.py              # build only: layout boxes and problems
-.venv/bin/storybook3d verify out/clover.json
-.venv/bin/storybook3d repeat examples/clover_portrait.py             # 5 small renders, each in a new process
+.venv/bin/storybook3d render examples/robot_lineup.py --out out/robots.png --scale 0.25 --samples 32
+.venv/bin/storybook3d build examples/robot_lineup.py                 # build only: layout boxes and problems
+.venv/bin/storybook3d verify out/robots.json
+.venv/bin/storybook3d repeat examples/robot_lineup.py                # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?
 make verify
-make pages                                # each delivered page builds to its delivered build_sha256
 ```
-
-`make pages` builds every page in `books/honey/builds.json` and compares its `build_sha256` with the one the page was
-delivered with (`tools/pages.py`; `tools/q .venv/bin/python tools/pages.py books/honey/builds.json HONEY-07` checks
-one page). It exits 1 when a page differs or does not build. Each build needs about a gigabyte, so it is not part of
-`make verify`.
 
 From a release: download the wheel and the requirements file, check both against the sha256 printed in the
 release, then
@@ -146,35 +138,25 @@ ground, and the depth at which an object of a given size spans a given number of
 camera as plain numbers (the eye, a lens or field of view, the horizon's row and the vanishing point's column), so a
 page can place everything by pixel and depth before it builds, then make the scene camera from the same numbers.
 
-## The sample cast
+## The example character
 
-`src/storybook3d/cast/` and `src/storybook3d/sets/` hold the cast and places of the sample book *Clover and the Honey
-Dance* from [storybook-kit/sample-books](https://github.com/storybook-kit/sample-books): five kinds of honeybee with
-poses, expressions and crowds (`bee.py`, `swarm.py`), Rafi the five-year-old boy in two outfits (`child.py`), his
-magnifying glass and apple (`props.py`), the hive and its comb (`hive.py`), a cut-away of it staged for one camera
-(`cutaway.py`) and the trunk the cut leaves standing, with the entrance and its guards (`trunk.py`), the wildflower
-garden, the old apple tree in three seasons and the small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`),
-with light by time of day (`light.py`). For a page that comes closer than the garden's plants, `flora.clover_ball`
-builds a white clover head floret by floret (its look a `flora.CloverBall`), `bee.feet_on` stands a bee's feet on
-it, `bee.grains` makes loose pollen and `bee.dust_on` shakes it onto the head, `eyes.aimed_glints` paints
-catchlights where the page aims them, and `core.mat_clear_glass` is the clear glass of a lens or of a dome over an
-eye. `books/honey/SHOTS.md` plans the book's fifteen spreads, and `books/honey/` holds the
-finished pages' shot modules.
+`src/storybook3d/example/robot.py` is the kit's example character, a small wind-up tin robot invented for the kit:
+`make_robot(collection, pose, expression, ...)` builds it from the kit's primitives and materials (rounded boxes,
+tubes, glossy eyes under a clear dome, a tin colour read from a seeded per-vertex attribute), with poses (`stand`,
+`wave`, `walk` with a phase), expressions (`calm`, `happy`, `surprised`), a heading, a scale and named parts a shot
+can focus on or light-link. `examples/robot_lineup.py` shows every pose and expression. A character of your own
+follows the same shape: a function from pose and expression parameters to a root object with named children.
 
 ## Layout
 
 ```
 src/storybook3d/      the package: core geometry and materials, frame, layout, scenehash, canon, wordsband, cli
-src/storybook3d/cast/ characters
-src/storybook3d/sets/ places and plants
-examples/             one shot per part of the kit
-books/honey/          the sample book's shot plan (SHOTS.md), a shot module for each page as it is finished, and
-                      builds.json, each delivered page's build_sha256
+src/storybook3d/example/ the example character
+examples/             example shots
 tests/                the rules, the words band, camera mapping, and a build-render-verify round trip
-tools/                release (wheel, hashed requirements, release.json), deliver (pages for the sample books),
-                      pages (each delivered page builds as delivered), bench, wheelcheck, canon, q (an optional
-                      machine-wide queue for heavy work)
-comparison/           the same bee and garden in Blender, three.js, SDF raymarching and Mitsuba
+tools/                release (wheel, hashed requirements, release.json), deliver (pages for a book), bench,
+                      wheelcheck, canon, q (an optional machine-wide queue for heavy work)
+comparison/           the toolchain comparison's shared helpers, garden pieces and smoke tests
 docs/                 KIT.md (kit rules), COMPARISON.md (why Cycles), AGENT_BRIEF.md (brief for asset builders)
 ```
 
@@ -182,8 +164,9 @@ docs/                 KIT.md (kit rules), COMPARISON.md (why Cycles), AGENT_BRIE
 
 Before this kit, one bee portrait and one garden scene were built in four toolchains and measured for look, speed,
 memory, lines of code and determinism: Blender's Cycles, three.js in headless Chromium, signed-distance-field
-raymarching in GLSL, and Mitsuba 3. `docs/COMPARISON.md` has the numbers and the verdict, and `comparison/` the four
-builds; the Mitsuba and three.js builds need the `comparison` dependency group and `npm ci`.
+raymarching in GLSL, and Mitsuba 3. `docs/COMPARISON.md` has the numbers and the verdict, and `comparison/` each
+toolchain's shared helpers, garden pieces and smoke test; the Mitsuba and three.js code needs the `comparison`
+dependency group and `npm ci`.
 
 ## License
 

@@ -264,7 +264,7 @@ def _layout(mod, W, H):
 def _linked(scene):
     """Every object in the scene whose light or shadow is linked to a collection, as "<name>: lights only '<c>'" or
     "<name>: shadowed only by '<c>'", sorted. Across fresh processes, linked lamps gave two different pictures from
-    one build (HONEY-07: 7 of 18 runs), so a page meant to reproduce should have none."""
+    one build (on one test page: 7 of 18 runs), so a page meant to reproduce should have none."""
     out = []
     for ob in scene.objects:
         ll = getattr(ob, "light_linking", None)

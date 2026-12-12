@@ -1,7 +1,7 @@
 """Storybook kit for Blender (bpy) + Cycles: colour, mesh builders, shader-node helpers, materials, lights, worlds.
 
 Everything here is deterministic: geometry is built with numpy from explicit numbers or a caller's seeded generator,
-and no operator that depends on UI state is used. Nothing in this module knows about Clover or the garden.
+and no operator that depends on UI state is used. Nothing in this module knows about any character or place.
 """
 import math
 
@@ -815,7 +815,7 @@ def aim(ob, target, up="Y"):
 def area_light(name, location, target, size, power, color=(1, 1, 1), shape="DISK", collection=None, spread=180.0,
                receivers=None, specular=1.0, diffuse=1.0, glossy=True):
     """Soft area light aimed at a point. receivers: a collection; with it the light only lights those objects.
-    Linked lamps gave two different pictures from one build across fresh processes (HONEY-07: 7 of 18 runs), and
+    Linked lamps gave two different pictures from one build across fresh processes (on one test page: 7 of 18 runs), and
     tools/deliver.py refuses a page that has any: check a shot that links with `storybook3d repeat`."""
     L = bpy.data.lights.new(name, "AREA")
     L.shape, L.size, L.energy, L.color = shape, size, power, color

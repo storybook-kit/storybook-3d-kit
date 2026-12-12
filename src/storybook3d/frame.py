@@ -1,6 +1,6 @@
 """Compose in canvas pixels: where a pixel's ray goes, which world point lands on a pixel, where a pixel meets the ground.
 
-A picture-book spread is planned in pixels (the words band, the fold strip, "Clover at x 2300"). These helpers turn
+A picture-book spread is planned in pixels (the words band, the fold strip, "the hero at x 2300"). These helpers turn
 pixel positions into world positions for the scene camera, so a shot can say "put her 900 units in front of the
 camera, on pixel (2300, 900)" and keep that true whatever the lens. Pixels are on the full canvas (y down), the same
 frame `layout.check()` reports in. The camera must use a horizontal sensor fit (`core.camera` sets it).

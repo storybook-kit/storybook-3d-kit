@@ -18,8 +18,7 @@ rename the material and duplicate it.
 Painted shadow, for a shadow no lamp in the scene may throw (a lamp there would light what casts it far more than
 what receives it):
   Occluder                                     what hides world points from an eye: hides(eye, points) -> (N,) bool
-  Silhouette(points, cell)                     a small thing taken as flat: an Occluder (as is a comb face,
-                                               sets.hive.Face)
+  Silhouette(points, cell)                     a small thing taken as flat: an Occluder
   shadow_share(points, lamp, radius, things)   the share of a round lamp the occluders keep from world points
   paint_dark(objects, share, strength)         the attribute shade_by reads, written from a share function
   shade_under(ob, point, normal)               a vertex-coloured skin darkened where it goes under a surface
@@ -244,7 +243,7 @@ def shadow_share(points, lamp, radius, things: Iterable[Occluder], samples=24):
     """For world points, the share (0..1) of a round lamp that the `things` keep from them: 0 in the light, 1 in
     full shadow, between the two in the soft edge. The lamp is a disc of `radius` units round `lamp`, in the x-z
     plane (facing along Y), sampled at `samples` points of an even spiral; it is not in the scene. things:
-    Occluders (Silhouette, sets.hive.Face), each with the lamp in front of it."""
+    Occluders (Silhouette, or a set's own), each with the lamp in front of it."""
     points = np.asarray(points, np.float64).reshape(-1, 3)
     things = list(things)
     share = np.zeros(len(points))
@@ -282,10 +281,10 @@ def paint_dark(objects, share, strength, attribute="dark"):
 
 
 def shade_under(ob, point, normal, strength=0.8, soft=(-0.3, 1.2), attribute="col"):
-    """Darken a vertex-coloured mesh (its colour attribute `attribute`, as a bee's skin) where it nears and goes under
+    """Darken a vertex-coloured mesh (its colour attribute `attribute`, as a character's skin) where it nears and goes under
     a surface given by a point of it and its outward normal: from soft[0] units (negative: above it) to fully at
     soft[1] units under it, where the colour is multiplied by 1 - strength. For what goes down into a hole the
-    page's lamps shine straight into (a queen's abdomen laying into a cell). The colours are changed in place, so a
+    page's lamps shine straight into (a character reaching into a cell or a burrow). The colours are changed in place, so a
     second call darkens again. Raises ValueError for a mesh without that attribute. Returns the object."""
     data = ob.data.attributes.get(attribute) if ob.type == "MESH" else None
     if data is None:
