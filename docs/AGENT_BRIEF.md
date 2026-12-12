@@ -16,7 +16,7 @@ Run every command from the repository's root. The kit is the Python package
   `paint_dark`, `shade_under`).
 - `src/storybook3d/cli.py` docstring: what a shot module defines (`build(params)`, `SIZE`, `SAMPLES`, `WORDS`,
   `SPREAD`, `key_objects()`, `picture_problems(W, H)`).
-- Worked examples: `examples/`, for instance `examples/bee_poses.py` with `src/storybook3d/cast/bee.py`.
+- Worked example: `examples/robot_lineup.py` with `src/storybook3d/example/robot.py`.
 
 ## Rules
 
@@ -46,8 +46,8 @@ Run every command from the repository's root. The kit is the Python package
   mesh from numpy arrays through `core.Geo(...).to_object()` (`foreach_set`, then `update(calc_edges=True)`). Every
   render records a deep `build_sha256`; if `verify` says the scene built differently, run
   `python -m storybook3d.scenehash <shot.py> --parts a.json` twice and diff the two files to name the part.
-- **Units.** One unit is Clover's thorax radius, 2 mm. A honeycomb cell is 5.4 mm across = 2.7 units; Rafi (five
-  years old) is about 1.1 m = 550 units tall. Kit modules build at true scale unless a parameter says otherwise; a
+- **Units.** One unit is 2 mm. The example robot is about 21 units (42 mm) tall; a five-year-old child is about
+  1.1 m = 550 units tall. Kit modules build at true scale unless a parameter says otherwise; a
   shot may cheat scale for composition.
 - **Memory.** The denoiser alone costs about 2 GB at 3200 × 1600 (an empty scene peaks near 2.8 GB with the render's
   fast prefilter), so the budget is for the scene itself: a full 3200 × 1600 render **with `--no-denoise`**

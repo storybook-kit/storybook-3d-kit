@@ -27,12 +27,10 @@ class Core(unittest.TestCase):
         self.assertGreater(d[2], 0.0)
 
     def test_fib_sphere_spreads_unit_directions_evenly(self):
-        from storybook3d.sets import flora
         d = core.fib_sphere(200)
         self.assertEqual(d.shape, (200, 3))
         np.testing.assert_allclose(np.linalg.norm(d, axis=1), 1.0, atol=1e-12)
         self.assertLess(np.abs(d.mean(0)).max(), 0.01)                  # no side heavier than another
-        self.assertIs(flora.fib_sphere, core.fib_sphere)
 
     def test_tinted_sky_world(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)

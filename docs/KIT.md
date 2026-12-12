@@ -15,11 +15,10 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/canon.py` | canonical PNG re-encoding and the two hashes |
 | `src/storybook3d/wordsband.py` | the words-band check (the lettering kit's strict quiet mask, in numpy) |
 | `src/storybook3d/cli.py` | the `storybook3d render`, `build`, `verify` and `repeat` commands, and the same four as functions (`render`, `build`, `verify`, `repeat`) that return the record or report, for a command built on this one, which takes render's flags with `add_render_args(parser)` and `render_kwargs(args)`, and `--set` alone with `add_set_arg(parser)` |
-| `src/storybook3d/cast/` | characters: one module per kind (`bee.py`, `child.py`; `bee.placed` says where a bee will stand before she is built and `bee.stretched` how lengthening moves her, a built bee can have her tail bent, be lengthened, have milky wings or no fuzz, and `antenna_loop` finds her curl and `pack_pellets` beds grains in her pellets; `grains` is loose pollen, `dust_on` shakes it onto a flower head's crown and `feet_on` stands her feet on the head), crowds and rings of bees (`swarm.py`; `court_layout` places the Queen's court from numbers, `court` builds it), and `eyes.py`, the painted catchlights both use (`glints` aims them from a camera and a light, `aimed_glints` where the page aims them) |
-| `src/storybook3d/sets/` | places and props (`flora.py`, with a white clover head for a close look built floret by floret, `clover_ball` and `clover_floret`, shaped by `CloverBall` and `FloretShape`; `garden.py`, `apple_tree.py`, `hive.py`), `cutaway.py`, a hive cut-away staged for one level camera (the comb it sees and the crowd on it), and `trunk.py`, the trunk at the cut (the bark the cut leaves standing, the entrance through it and its guards) |
+| `src/storybook3d/example/` | the example character: `robot.py`, a small wind-up tin robot (`make_robot`, `POSES`, `EXPRESSIONS`) |
 | `src/storybook3d/light.py` | lighting presets by time of day and place, and the sky; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade (it gathers the materials for `shading.lift`) |
 | `src/storybook3d/shading.py` | changing built materials in place (`darken`, `scale_subsurface`, `rescale_materials`, `lift`, `shade_by`), and painted shadow where no lamp may throw it (`Occluder`, `Silhouette`, `shadow_share`, `paint_dark`, `shade_under`) |
-| `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
+| `examples/` | example shots (`robot_lineup.py`: the robot in every pose and expression) |
 
 ## Rules for kit code
 
@@ -35,8 +34,8 @@ and seeded generators, and every render carries a record that lets anyone reprod
 - **No lettering.** No text, numbers or signs on any surface.
 - **Invented only.** Every character, place and prop is invented. "Animated-feature polish" is the quality bar, not a
   look to copy: no studio's characters or look-alikes.
-- **Units.** One unit is one bee unit (Clover's thorax radius, about 2 mm). A five-year-old is about 1,100 mm tall,
-  so about 550 units. Sets built at true scale can be shown at any camera distance; a shot may cheat scale for
+- **Units.** One unit is 2 mm. The example robot is about 21 units (42 mm) tall; a five-year-old child, about
+  1,100 mm tall, would be about 550 units. Sets built at true scale can be shown at any camera distance; a shot may cheat scale for
   composition, but a kit module builds at true scale unless a parameter says otherwise.
 - **Memory.** OpenImageDenoise costs about 2 GB at 3200 × 1600 whatever the scene (an empty scene peaks near 2.8 GB with
   the fast prefilter the render uses; 4.9–5.2 GB with the accurate one), so the budget is for the scene: under 2.5 GB at full size with `--no-denoise`.

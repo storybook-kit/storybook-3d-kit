@@ -43,9 +43,9 @@ class LinkedLamps(unittest.TestCase):
             return " ".join(problems)
 
     def test_a_page_that_links_lamps_is_refused(self):
-        said = self.refusal(linked=["eye light: lights only 'Clover.eyes'"])
+        said = self.refusal(linked=["eye light: lights only 'Robot.eyes'"])
         self.assertIn("links lamps", said)
-        self.assertIn("Clover.eyes", said)
+        self.assertIn("Robot.eyes", said)
 
     def test_a_record_that_does_not_say_is_refused(self):
         self.assertIn("render it again", self.refusal(linked=None))

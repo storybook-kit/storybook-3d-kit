@@ -1,7 +1,7 @@
 """Storybook kit for Blender (bpy) + Cycles: colour, mesh builders, shader-node helpers, materials, lights, worlds.
 
 Everything here is deterministic: geometry is built with numpy from explicit numbers or a caller's seeded generator,
-and no operator that depends on UI state is used. Nothing in this module knows about Clover or the garden.
+and no operator that depends on UI state is used. Nothing in this module knows about any character or place.
 """
 import math
 

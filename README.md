@@ -36,10 +36,10 @@ In a clone, with [uv](https://docs.astral.sh/uv/):
 
 ```
 uv sync --locked --no-default-groups      # bpy, numpy, Pillow (the default "comparison" group adds Mitsuba)
-.venv/bin/storybook3d render examples/tree_seasons.py --out out/trees.png --scale 0.25 --samples 32
-.venv/bin/storybook3d build examples/tree_seasons.py                 # build only: layout boxes and problems
-.venv/bin/storybook3d verify out/trees.json
-.venv/bin/storybook3d repeat examples/tree_seasons.py                # 5 small renders, each in a new process
+.venv/bin/storybook3d render examples/robot_lineup.py --out out/robots.png --scale 0.25 --samples 32
+.venv/bin/storybook3d build examples/robot_lineup.py                 # build only: layout boxes and problems
+.venv/bin/storybook3d verify out/robots.json
+.venv/bin/storybook3d repeat examples/robot_lineup.py                # 5 small renders, each in a new process
 .venv/bin/python -m storybook3d.wordsband out/page.png      # is a spread's words band calm?
 make verify
 ```
@@ -138,25 +138,21 @@ ground, and the depth at which an object of a given size spans a given number of
 camera as plain numbers (the eye, a lens or field of view, the horizon's row and the vanishing point's column), so a
 page can place everything by pixel and depth before it builds, then make the scene camera from the same numbers.
 
-## The cast and the sets
+## The example character
 
-`src/storybook3d/cast/` and `src/storybook3d/sets/` hold the kit's characters and places: honeybees with poses,
-expressions and crowds (`bee.py`, `swarm.py`), a child in two outfits (`child.py`) with a magnifying glass and an
-apple (`props.py`), a hive and its comb (`hive.py`), a cut-away of it staged for one camera (`cutaway.py`) and the
-trunk the cut leaves standing, with the entrance and its guards (`trunk.py`), a wildflower garden, an old apple tree
-in three seasons and a small house (`garden.py`, `flora.py`, `apple_tree.py`, `house.py`), with light by time of day
-(`light.py`). For a shot that comes closer than the garden's plants, `flora.clover_ball` builds a white clover head
-floret by floret (its look a `flora.CloverBall`), `bee.feet_on` stands a bee's feet on it, `bee.grains` makes loose
-pollen and `bee.dust_on` shakes it onto the head, `eyes.aimed_glints` paints catchlights where the shot aims them,
-and `core.mat_clear_glass` is the clear glass of a lens or of a dome over an eye.
+`src/storybook3d/example/robot.py` is the kit's example character, a small wind-up tin robot invented for the kit:
+`make_robot(collection, pose, expression, ...)` builds it from the kit's primitives and materials (rounded boxes,
+tubes, glossy eyes under a clear dome, a tin colour read from a seeded per-vertex attribute), with poses (`stand`,
+`wave`, `walk` with a phase), expressions (`calm`, `happy`, `surprised`), a heading, a scale and named parts a shot
+can focus on or light-link. `examples/robot_lineup.py` shows every pose and expression. A character of your own
+follows the same shape: a function from pose and expression parameters to a root object with named children.
 
 ## Layout
 
 ```
 src/storybook3d/      the package: core geometry and materials, frame, layout, scenehash, canon, wordsband, cli
-src/storybook3d/cast/ characters
-src/storybook3d/sets/ places and plants
-examples/             one shot per part of the kit
+src/storybook3d/example/ the example character
+examples/             example shots
 tests/                the rules, the words band, camera mapping, and a build-render-verify round trip
 tools/                release (wheel, hashed requirements, release.json), deliver (pages for a book), bench,
                       wheelcheck, canon, q (an optional machine-wide queue for heavy work)

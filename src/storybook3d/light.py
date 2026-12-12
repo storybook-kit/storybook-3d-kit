@@ -18,7 +18,7 @@ Clouds and the words band: `cloud_band` = (lowest, highest) elevation in degrees
 keeps its words band calm by setting the highest elevation below the band (frame.ray gives the elevation of a pixel).
 
 Lamps a page aims itself, each set by what arrives on its axis, in the sun lamp's units (sun=) or as a share of a
-bright studio key (studio=, as sets.hive.LIGHT's levels):
+bright studio key (studio=):
   lamp(name, at, to, color, size=, sun= or studio=, spread=)   a soft disc lamp
   spot(name, at, to, color, sun= or studio=, cone=)             a spot lamp that lights only what is inside its cone
 The two take the same arguments in the same places. spread (lamp) and cone (spot) both say how wide the light
@@ -244,7 +244,7 @@ def lamp(name, at, to, color=(1.0, 1.0, 1.0), *, size, sun=None, studio=None, sp
     of:
       sun     in the sun lamp's units: what a sun lamp of this strength gives a surface square to it (a disc lamp of
               sun * pi * D**2 watts, D units off);
-      studio  a share of a bright studio key, as sets.hive.LIGHT's levels are (STUDIO * D**2 * studio watts; a level
+      studio  a share of a bright studio key (STUDIO * D**2 * studio watts; a level
               of 1 is a sun of about 6.4).
     spread: how wide the light opens, in degrees, above 0 and up to 180 (spot's cone is the same idea). Cycles keeps a disc lamp's power when its spread narrows, which makes it brighter on its axis by
     tan(s) / (tan(s) - s) for half the spread s (about 54 times at 27 degrees); the power is divided by that, so what
