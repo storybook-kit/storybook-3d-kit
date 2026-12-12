@@ -1,4 +1,4 @@
-"""The honeybees of *Clover and the Honey Dance*: one rig, five kinds, as parameterised geometry for Blender + Cycles.
+"""The kit's honeybees: one rig, five kinds, as parameterised geometry for Blender + Cycles.
 
     root = make_bee(collection, kind="clover", pose="stand", expression="wonder", pollen=0.6, location=p, normal=n)
     root = make_clover(collection, pose={...}, expression={...})            # Clover, hovering (the portrait's call)

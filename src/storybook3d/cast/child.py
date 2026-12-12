@@ -1,4 +1,4 @@
-"""Rafi, the five-year-old boy of *Clover and the Honey Dance*, as parameterised geometry for Blender + Cycles.
+"""Rafi, a five-year-old boy, as parameterised geometry for Blender + Cycles.
 
     root = make_child(collection, outfit="summer", pose="stand", expression="gentle_smile")
 

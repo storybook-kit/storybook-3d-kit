@@ -171,7 +171,7 @@ def lift(objects, toward, strength=1.0, color=(1.0, 0.95, 0.88), name="lift", co
     sun lamp without shadows that lights only `objects` (a list of objects, or a collection such as a tree's
     '<name>.wood'). toward: the direction from the objects to the lamp; strength is in the sun lamp's units.
     Returns the lamp. It is a linked lamp, and linked lamps gave two different pictures from one build across fresh
-    processes (HONEY-07), so tools/deliver.py refuses a page that uses it: a page uses shade_lift, which lifts with a
+    processes (on one test page), so tools/deliver.py refuses a page that uses it: a page uses shade_lift, which lifts with a
     little emission in the thing's own materials and links nothing."""
     coll = objects if isinstance(objects, bpy.types.Collection) else kit.receivers_collection(f"{name}.receivers", objects)
     ob = kit.sun_light(name, toward, strength, color, 40.0, collection, receivers=coll)

@@ -20,11 +20,6 @@ and seeded generators, and every render carries a record that lets anyone reprod
 | `src/storybook3d/light.py` | lighting presets by time of day and place, and the sky; the lamps a page aims (`lamp`, `spot`), set by what arrives on their axis and never linked to objects; `shade_lift`, a glow in a thing's own colour for what sits in shade (it gathers the materials for `shading.lift`) |
 | `src/storybook3d/shading.py` | changing built materials in place (`darken`, `scale_subsurface`, `rescale_materials`, `lift`, `shade_by`), and painted shadow where no lamp may throw it (`Occluder`, `Silhouette`, `shadow_share`, `paint_dark`, `shade_under`) |
 | `examples/` | small shots that show one part of the kit (a portrait, a turnaround, a set) |
-| `books/honey/` | the HONEY edition: `SHOTS.md` and one shot module per page, each built in named stages (`STAGES`; `--set <stage>=0` leaves one out); `builds.json`, the `build_sha256` each page was delivered with, which `make pages` (`tools/pages.py`) builds every page against, exiting 1 on a difference |
-| `books/honey/honey_cover.py` | the cover: Clover flying at the reader over the clover, Marigold among the lavender, Rafi far off with his glass |
-| `books/honey/honey_01.py` | HONEY-01: Rafi crouched in the clover holding out his glass, and in its lens a clover head with Clover on it, a larger model that only the glass shows |
-| `books/honey/honey_02.py` | HONEY-02: the cut-away hollow in the apple tree at dawn, Clover on the left page and the Queen's court on the right |
-| `books/honey/honey_07.py` | HONEY-07: Clover on a clover head at a bee's eye level, and Rafi's eye, enlarged in his glass, looking at her |
 
 ## Rules for kit code
 
@@ -62,7 +57,7 @@ make pages                                                 # each delivered page
 .venv/bin/python -m storybook3d.wordsband page.png [--where bottom] [--overlay mask.png]   # words band calm?
 ```
 
-`storybook3d.wordsband` measures a spread with the sample books' strict quiet mask (10 px cells on a 3000 × 1500
+`storybook3d.wordsband` measures a spread with the picture-book strict quiet mask (10 px cells on a 3000 × 1500
 frame, standard deviation 9, neighbourhood range 14, busy cells grown by 40 px, a 90 px safe line, gutter
 x 1390–1610) and reports the open share of each page's words band; a spread is ready when both pages are at least
 95 % open.

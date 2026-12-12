@@ -1,4 +1,4 @@
-"""A branch of the old apple tree in blossom, close: the set piece for a bee among the flowers (HONEY-08).
+"""A branch of the old apple tree in blossom, close: the set piece for a bee among the flowers.
 
     tools/q .venv/bin/storybook3d render examples/tree_blossom_branch.py --out <file.png> [--scale 0.25 --samples 16]
     ... --set season=late_spring | summer | autumn

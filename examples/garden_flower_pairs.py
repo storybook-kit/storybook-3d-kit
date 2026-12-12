@@ -5,7 +5,7 @@
 Six hero plants in a row at bee height (flora.make_hero): each kind twice from the same seed, so the pair is the same
 flower; the second of each pair is the `ultraviolet` variant, glowing violet-white with a bullseye centre and stripes
 running in to the nectar. All six stand at one distance, so their sizes compare truly. The bed and the
-garden lie out of focus behind. A study sheet for HONEY-05, not a page.
+garden lie out of focus behind. A study sheet, not a page.
 Every number can be overridden with --set name=value.
 """
 import dataclasses

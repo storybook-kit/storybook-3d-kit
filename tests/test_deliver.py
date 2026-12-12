@@ -38,7 +38,7 @@ class LinkedLamps(unittest.TestCase):
     def refusal(self, **record):
         with tempfile.TemporaryDirectory() as d:
             problems = []
-            out = deliver.deliver("HONEY-01", page(Path(d), **record), Path(d), ROOT, problems)
+            out = deliver.deliver("BOOK-01", page(Path(d), **record), Path(d), ROOT, problems)
             self.assertIsNone(out)
             return " ".join(problems)
 
@@ -58,27 +58,27 @@ class Hidden(unittest.TestCase):
     def test_a_page_that_hid_objects_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             problems = []
-            self.assertIsNone(deliver.deliver("HONEY-01", page(Path(d), hidden=["Clover", "Clover.body"]), Path(d),
+            self.assertIsNone(deliver.deliver("BOOK-01", page(Path(d), hidden=["Bee", "Bee.body"]), Path(d),
                                               ROOT, problems))
-            self.assertIn("hid Clover, Clover.body", " ".join(problems))
+            self.assertIn("hid Bee, Bee.body", " ".join(problems))
 
     def test_a_record_from_before_hiding_and_cli_is_delivered(self):
         with tempfile.TemporaryDirectory() as d:
             art = Path(d) / "art"
             art.mkdir()
             problems = []
-            name = deliver.deliver("HONEY-01", page(Path(d), **WHOLE), art, Path(d),
+            name = deliver.deliver("BOOK-01", page(Path(d), **WHOLE), art, Path(d),
                                    problems)
-            self.assertEqual((name, problems), ("HONEY-01_v1.webp", []))
-            self.assertEqual(json.loads((art / "HONEY-01_v1.json").read_text())["cli"], "storybook3d")
+            self.assertEqual((name, problems), ("BOOK-01_v1.webp", []))
+            self.assertEqual(json.loads((art / "BOOK-01_v1.json").read_text())["cli"], "storybook3d")
 
     def test_the_delivered_record_keeps_the_command(self):
         with tempfile.TemporaryDirectory() as d:
             art = Path(d) / "art"
             art.mkdir()
             rec = page(Path(d), **WHOLE, cli="film3d", hidden=[])
-            self.assertEqual(deliver.deliver("HONEY-01", rec, art, Path(d), []), "HONEY-01_v1.webp")
-            self.assertEqual(json.loads((art / "HONEY-01_v1.json").read_text())["cli"], "film3d")
+            self.assertEqual(deliver.deliver("BOOK-01", rec, art, Path(d), []), "BOOK-01_v1.webp")
+            self.assertEqual(json.loads((art / "BOOK-01_v1.json").read_text())["cli"], "film3d")
 
 
 class SceneScript(unittest.TestCase):
@@ -108,17 +108,17 @@ class SceneScript(unittest.TestCase):
                "encoder": {"libwebp": "1.6.0", "quality": 92, "method": 6}, **record}
         release["commands"] = list(commands)
         found = [] if problems is None else problems
-        text = deliver.script_for("HONEY-01_v1", rec, release, "Clover", "3d", found)
+        text = deliver.script_for("BOOK-01_v1", rec, release, "Example", "3d", found)
         if problems is None:
             self.assertEqual(found, [])
         return text
 
     def test_the_record_names_the_command(self):
-        self.assertIn("#   .venv/bin/film3d render HONEY-01_v1.py --out HONEY-01_v1.png --threads 8 --seed 0\n",
+        self.assertIn("#   .venv/bin/film3d render BOOK-01_v1.py --out BOOK-01_v1.png --threads 8 --seed 0\n",
                       self.header(cli="film3d"))
 
     def test_a_record_from_before_renders_with_storybook3d(self):
-        self.assertIn("#   .venv/bin/storybook3d render HONEY-01_v1.py --out HONEY-01_v1.png", self.header())
+        self.assertIn("#   .venv/bin/storybook3d render BOOK-01_v1.py --out BOOK-01_v1.png", self.header())
 
     def test_a_command_the_release_does_not_install_is_refused(self):
         problems = []

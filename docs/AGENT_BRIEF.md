@@ -5,9 +5,6 @@ Run every command from the repository's root. The kit is the Python package
 
 - `docs/KIT.md` (layout, rules, the render command) and the Verdict and "Look, side by side" sections of
   `docs/COMPARISON.md` (what the Blender build did well and where it fell short).
-- `books/honey/SHOTS.md`: the HONEY edition's assets and its fifteen spreads.
-- The book: `books/clover-and-the-honey-dance/CAST.md` in [storybook-kit/sample-books](https://github.com/storybook-kit/sample-books) (looks; it wins over everything else on a
-  look), `FACTS.md`, `manuscript.md`.
 - `src/storybook3d/core.py`: geometry (`Geo`, `tube`, `uv_sphere`, `grid`, `sd_*`, `smin`, `surface_nets`),
   `hair_object`, `scatter` (geometry-nodes instancing), the `Nodes` shader helper and materials, lights (`area_light`
   and `sun_light`, which can link, and `spot_light`, which links nothing; a page links none, and aims its lamps
@@ -19,7 +16,7 @@ Run every command from the repository's root. The kit is the Python package
   `paint_dark`, `shade_under`).
 - `src/storybook3d/cli.py` docstring: what a shot module defines (`build(params)`, `SIZE`, `SAMPLES`, `WORDS`,
   `SPREAD`, `key_objects()`, `picture_problems(W, H)`).
-- Worked example: `examples/clover_portrait.py` with `src/storybook3d/cast/bee.py` (Clover, from the comparison).
+- Worked examples: `examples/`, for instance `examples/bee_poses.py` with `src/storybook3d/cast/bee.py`.
 
 ## Rules
 

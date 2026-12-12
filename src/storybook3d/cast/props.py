@@ -1,4 +1,4 @@
-"""Rafi's props for *Clover and the Honey Dance*: his magnifying glass and the autumn apple.
+"""Rafi's props: his magnifying glass and the autumn apple.
 
     glass = magnifying_glass(collection)            # then child.place_in_hand(rafi, "R", glass, face=eye_point)
     fruit = apple(collection)                        # then child.place_in_hand(rafi, "R", fruit)

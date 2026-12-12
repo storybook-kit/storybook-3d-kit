@@ -1,12 +1,9 @@
 # Four ways to render 3D-looking storybook art in code
 
-The same character (Clover, the honeybee of the sample book *Clover and the Honey Dance*) and the same garden-clearing
+The same character (a young honeybee) and the same garden-clearing
 spread, built from one design (`comparison/SPEC.md`) in four toolchains, each by its own builder, and judged on look,
 render time, peak memory and determinism. No image-generation model is involved anywhere: every pixel comes from
 source code in this repository and pinned tool versions.
-
-Sheet: `comparison_sheet.webp` beside this file (full renders, then faces at native pixels; built by
-`tools/sheet.py image` from the record renders).
 
 ## Verdict
 
@@ -56,7 +53,7 @@ ran on a quieter machine.
 ## Determinism
 
 All nine record pairs are byte-identical (`identical_png`), and so are the three smoke pairs. `toon.js` also
-reproduced byte for byte on other content: the cartoon exploration's duckling sheet and puddle spread, 3000 × 1500,
+reproduced byte for byte on other content: a cartoon model sheet and a 3000 × 1500 spread,
 two fresh browsers each. The recipe:
 
 - Pinned versions: `uv.lock` (bpy 5.3.0, mitsuba 3.9.1, numpy 2.5.5, Pillow 13.0.0 on Python 3.13.18) and

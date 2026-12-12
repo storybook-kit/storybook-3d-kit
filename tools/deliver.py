@@ -1,6 +1,6 @@
-"""Deliver picked pages of an edition to a sample book: WebP at quality 92, a path-free record beside each, picks.json.
+"""Deliver picked pages of an edition to a book repository: WebP at quality 92, a path-free record beside each, picks.json.
 
-    python tools/deliver.py --book <sample-books>/books/<book> --edition 3d PAGE-ID=<record.json> ... [--picks]
+    python tools/deliver.py --book <books>/books/<book> --edition 3d PAGE-ID=<record.json> ... [--picks]
 
 Each record is the JSON that `storybook3d render` (or a command built on it) wrote beside a master PNG. A page is
 delivered only when:
@@ -22,7 +22,7 @@ are refused if they contain an absolute path. Older versions of the page are rem
 keeps the ones committed). A page whose current version already has the same WebP bytes is left alone.
 
 --picks writes picks.json, one entry per page in book order, once every page has a version, and with it the
-scene scripts the sample books' check wants (format scene-scripts/2, runtime python): toolchain.json from
+scene scripts the book repository's check wants (format scene-scripts/2, runtime python): toolchain.json from
 --release (the release.json that tools/release.py wrote), and <PAGE-ID>_vN.py beside each pick, which is the page's
 shot module under a # header giving the exact steps that reproduce its master from the public release, with the
 command its record names ("cli": storybook3d, or a command built on it such as film3d; storybook3d for a record from

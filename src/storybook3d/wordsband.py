@@ -2,7 +2,7 @@
 
     python -m storybook3d.wordsband <spread.png> [--where top|bottom] [--overlay out.png]
 
-The sample books' rule (their README, "words band"): the picture is measured on a 3000 x 1500 frame in 10 px cells,
+The picture-book words-band rule: the picture is measured on a 3000 x 1500 frame in 10 px cells,
 after a 2 x 2 average. A cell is busy when the standard deviation of its luminance is over 9, or when the range of the
 3 x 3 cell means around it is over 14 (luminance 0-255). Busy cells grow by 40 px (4 cells). Words stay inside a 90 px
 safe line and out of the gutter band x 1390-1610. About 30 words fill the top 30 % of both pages.

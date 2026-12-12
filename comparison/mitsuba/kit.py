@@ -1,6 +1,6 @@
 """Shared look kit for the Mitsuba pictures: colours, materials, lights, procedural textures and the grade.
 
-Nothing here knows about Clover or the garden; character.py and scene.py compose these.
+Nothing here knows about the bee or the garden; a scene composes these.
 """
 import numpy as np
 import mitsuba as mi

@@ -1,7 +1,7 @@
 """The hive entrance, close: the small round hole in the old apple tree's trunk at bee scale, a 3200 x 1600 spread.
 
     tools/q .venv/bin/storybook3d render examples/tree_entrance.py --out <file.png> [--scale 0.25 --samples 16]
-    ... --set glow=1 --set time=sunset        the warm glow from inside, at sunset (HONEY-11, HONEY-12)
+    ... --set glow=1 --set time=sunset        the warm glow from inside, at sunset
     ... --set bee=0                           without the bee
 
 A study, not a page: the entrance (3.6 cm across) sits left of centre with its rolled lip of wound wood round it;

@@ -251,7 +251,7 @@ class RenderArgs(unittest.TestCase):
     """add_render_args and render_kwargs give a command built on storybook3d the arguments `storybook3d render` takes,
     turned into the same keyword arguments for render()."""
 
-    FLAGS = ["examples/clover_portrait.py", "--out", "out/clover.png", "--width", "1600", "--height", "800",
+    FLAGS = ["examples/tree_seasons.py", "--out", "out/trees.png", "--width", "1600", "--height", "800",
              "--scale", "0.5", "--crop", "10,20,300,200", "--samples", "16", "--adaptive-threshold", "0.02",
              "--threads", "4", "--seed", "3", "--no-denoise", "--set", "lod=1", "--set", "exposure=0.3"]
 
@@ -268,7 +268,7 @@ class RenderArgs(unittest.TestCase):
     def test_every_flag(self):
         theirs, ours = self.kwargs(self.FLAGS)
         self.assertEqual(ours, theirs)
-        self.assertEqual(ours, {"shot": "examples/clover_portrait.py", "out": "out/clover.png", "width": 1600,
+        self.assertEqual(ours, {"shot": "examples/tree_seasons.py", "out": "out/trees.png", "width": 1600,
                                 "height": 800, "scale": 0.5, "crop": [10, 20, 300, 200], "samples": 16,
                                 "adaptive_threshold": 0.02, "threads": 4, "seed": 3, "denoise": False,
                                 "sets": ["lod=1", "exposure=0.3"]})

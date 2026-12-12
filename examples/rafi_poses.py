@@ -1,6 +1,6 @@
-"""Rafi's four book poses in one 3200 x 1600 picture on a studio sweep, each with its props and expression:
-crouched with the glass held out (HONEY-01 and the cover), standing in the jumper holding up the apple (12),
-kneeling and watching through the glass (the closing), and the glass held to one eye (07, seen here from outside).
+"""Rafi's four poses in one 3200 x 1600 picture on a studio sweep, each with its props and expression:
+crouched with the glass held out, standing in the jumper holding up the apple,
+kneeling and watching through the glass, and the glass held to one eye (seen here from outside).
 
     tools/q .venv/bin/storybook3d render examples/rafi_poses.py --out <file.png>
 
@@ -88,8 +88,7 @@ def build(params):
 
     for i, (label, pose, side, outfit, expression, turn) in enumerate(figures):
         other = "L" if side == "R" else "R"
-        # the crouching figure holds his glass out to the right of the frame with its face to the camera, as on
-        # HONEY-01
+        # the crouching figure holds his glass out to the right of the frame with its face to the camera
         root = make(i, lens_to=cam_at if pose == "crouch_glass" else None)
         glass = props.magnifying_glass(coll, name=f"glass {label}")
         if pose == "stand_apple":

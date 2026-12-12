@@ -1,4 +1,4 @@
-"""One giant gentle eye behind the lens: Rafi as a bee sees him (HONEY-07), 3200 x 1600.
+"""One giant gentle eye behind the lens: Rafi as a bee sees him, 3200 x 1600.
 
 The camera sits where the bee is, in front of his magnifying glass and a little below, looking back through it. The
 lens is real glass: his eye is nearer to it than its focal length, so it is seen enlarged, and the camera focuses on

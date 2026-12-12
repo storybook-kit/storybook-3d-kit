@@ -3,7 +3,7 @@
 A real catchlight is the mirror image of a lamp or of the bright sky in the cornea. A picture-book face draws it: a
 white spot high on each eye toward the light and a smaller one on the far side, the same in both eyes, so the eyes
 read alive under any light. Lighting the eyes instead takes a lamp aimed at them alone, which means light linking,
-and across fresh processes linked lamps gave two different pictures from one build (HONEY-07: 7 of 18).
+and across fresh processes linked lamps gave two different pictures from one build (on one test page: 7 of 18).
 
     made = glints(bee.eye_objects(clover), camera=cam.location, light=sun_dir, size=0.17)
     made = glints(child.eye_objects(rafi), camera=lens_centre, light=key_dir, size=3.7, lift=0.16)
